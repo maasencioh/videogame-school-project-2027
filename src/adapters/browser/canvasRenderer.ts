@@ -36,7 +36,7 @@ import {
   type Player,
 } from "../../core/game.ts";
 import { TILE, type Fruit, type Point } from "../../core/level.ts";
-import type { Renderer } from "../../core/ports.ts";
+import type { MenuOption, PauseMenu, Renderer } from "../../core/ports.ts";
 import type { Texts } from "./texts.ts";
 
 type Ctx = CanvasRenderingContext2D;
@@ -97,6 +97,8 @@ const COLOR = {
   empty: "rgb(255 255 255 / 25%)",
   panel: "rgb(27 42 73 / 75%)",
   shade: "rgb(27 42 73 / 65%)",
+  menuShade: "rgb(27 42 73 / 88%)",
+  menuRow: "#3d5386",
 };
 interface Place {
   /** From top to bottom. */
@@ -205,6 +207,10 @@ const LEVEL_LABEL_HEIGHT = 14;
 /** The bar with the health of the boss. */
 const HEALTH_WIDTH = 124;
 const HEALTH_HEIGHT = 17;
+const MENU_WIDTH = 200;
+const MENU_ROW_HEIGHT = 17;
+/** From one row to the next. */
+const MENU_ROW_STEP = 20;
 /** Distance between two hearts, and between two fruits of the charge. */
 const ICON_GAP = 9;
 
@@ -213,7 +219,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, texts: () => Tex
   if (!ctx) throw new Error("This browser cannot draw the game.");
 
   return {
-    render(state, paused) {
+    render(state, _paused, menu) {
       const words = texts();
       const viewHeight = state.level.height * TILE;
       const scale = fitCanvas(canvas, viewHeight);
@@ -262,11 +268,14 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, texts: () => Tex
         const x = i === 0 ? PANEL_MARGIN : VIEW_WIDTH - PANEL_MARGIN - PANEL_WIDTH;
         drawPanel(ctx, player, x, words, state.status === "lost");
       });
-      drawLevelLabel(ctx, words.level(state.levelNumber));
-      if (isFighting(state.boss)) drawHealth(ctx, state.boss, words[state.boss.kind]);
+      // The title of the pause menu is at the same place.
+      if (!menu) {
+        drawLevelLabel(ctx, words.level(state.levelNumber));
+        if (isFighting(state.boss)) drawHealth(ctx, state.boss, words[state.boss.kind]);
+      }
       if (won) drawWon(ctx, state, words);
       else if (state.status === "lost") drawMessage(ctx, viewHeight, words.gameOver, words.tryAgain);
-      else if (paused) drawMessage(ctx, viewHeight, words.paused, words.goOn);
+      else if (menu) drawMenu(ctx, viewHeight, menu, words);
       ctx.restore();
     },
   };
@@ -1101,6 +1110,42 @@ function drawMessage(ctx: Ctx, viewHeight: number, title: string, hint: string):
   rect(ctx, COLOR.shade, 0, 0, VIEW_WIDTH, viewHeight);
   text(ctx, COLOR.white, title, VIEW_WIDTH / 2, viewHeight / 2 - 12, 28);
   text(ctx, COLOR.white, hint, VIEW_WIDTH / 2, viewHeight / 2 + 16, 11);
+}
+
+/** The chosen row is bigger and golden, and has an arrow at each side, so its color is not the only sign. */
+function drawMenu(ctx: Ctx, viewHeight: number, { options, selected }: PauseMenu, words: Texts): void {
+  const x = VIEW_WIDTH / 2;
+  rect(ctx, COLOR.menuShade, 0, 0, VIEW_WIDTH, viewHeight);
+  const firstY = viewHeight / 2 - ((options.length - 1) * MENU_ROW_STEP) / 2 + 2;
+  text(ctx, COLOR.white, words.paused, x, firstY - 26, 20);
+  options.forEach((option, i) => {
+    const y = firstY + i * MENU_ROW_STEP;
+    const chosen = i === selected;
+    const width = MENU_WIDTH + (chosen ? 16 : 0);
+    rect(ctx, chosen ? COLOR.gold : COLOR.menuRow, x - width / 2, y - MENU_ROW_HEIGHT / 2, width, MENU_ROW_HEIGHT);
+    text(ctx, chosen ? COLOR.dark : COLOR.white, optionName(option, words), x, y + 0.5, chosen ? 12 : 11, MENU_WIDTH - 20);
+    if (!chosen) return;
+    for (const side of [-1, 1]) {
+      const tipX = x + side * (width / 2 - 12);
+      shape(ctx, COLOR.dark, [tipX, y], [tipX + side * 6, y - 5], [tipX + side * 6, y + 5]);
+    }
+  });
+  const lastY = firstY + (options.length - 1) * MENU_ROW_STEP;
+  text(ctx, COLOR.white, words.menuController, x, lastY + 20, 9, VIEW_WIDTH - 12);
+  text(ctx, COLOR.white, words.menuKeyboard, x, lastY + 32, 9, VIEW_WIDTH - 12);
+}
+
+function optionName(option: MenuOption, words: Texts): string {
+  switch (option.action) {
+    case "continue":
+      return words.continueGame;
+    case "restart":
+      return words.restartLevel;
+    case "level":
+      return words.level(option.level);
+    case "startScreen":
+      return words.toStartScreen;
+  }
 }
 
 /** Bold text with its middle at this place. It gets narrower when it does not fit, e.g. with another font. */

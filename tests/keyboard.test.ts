@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { createKeyboard } from "../src/adapters/browser/keyboard.ts";
 import type { PlayerInput } from "../src/core/ports.ts";
 
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, up: false, down: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 
 function setup() {
   const target = new EventTarget();
@@ -22,8 +22,10 @@ function setup() {
   };
 }
 
-const P1 = { KeyA: "left", KeyD: "right", KeyW: "jump", KeyF: "gather", KeyG: "punch", KeyH: "superPower" } as const;
-const P2 = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "jump", Comma: "gather", Period: "punch", Slash: "superPower" } as const;
+// One key can do two jobs: W and the up arrow jump in the game and go up in the menu.
+const P1 = { KeyA: ["left"], KeyD: ["right"], KeyW: ["jump", "up"], KeyS: ["down"], KeyF: ["gather"], KeyG: ["punch"], KeyH: ["superPower"] } as const;
+const P2 = { ArrowLeft: ["left"], ArrowRight: ["right"], ArrowUp: ["jump", "up"], ArrowDown: ["down"], Comma: ["gather"], Period: ["punch"], Slash: ["superPower"] } as const;
+const pressed = (buttons: readonly (keyof PlayerInput)[]) => input(Object.fromEntries(buttons.map((button) => [button, true])));
 
 describe("R1 keyboard", () => {
   it("GIVEN no key WHEN polled THEN there is one empty input per player", () => {
@@ -33,11 +35,11 @@ describe("R1 keyboard", () => {
   });
 
   for (const [player, keys] of [[0, P1], [1, P2]] as const) {
-    for (const [code, button] of Object.entries(keys)) {
-      it(`GIVEN co-op WHEN ${code} is held THEN only player ${player + 1} gets ${button}, until it is released`, () => {
+    for (const [code, buttons] of Object.entries(keys)) {
+      it(`P4 GIVEN co-op WHEN ${code} is held THEN only player ${player + 1} gets ${buttons.join(" and ")}, until it is released`, () => {
         const { keyboard, down, up } = setup();
         const expected = [input(), input()];
-        expected[player] = input({ [button]: true });
+        expected[player] = pressed(buttons);
         down(code);
         assert.deepEqual(keyboard.poll(2), expected);
         assert.deepEqual(keyboard.poll(2), expected, "still held");
@@ -45,10 +47,10 @@ describe("R1 keyboard", () => {
         assert.deepEqual(keyboard.poll(2), [input(), input()]);
       });
 
-      it(`GIVEN solo WHEN ${code} is held THEN player 1 gets ${button}`, () => {
+      it(`P4 GIVEN solo WHEN ${code} is held THEN player 1 gets ${buttons.join(" and ")}`, () => {
         const { keyboard, down } = setup();
         down(code);
-        assert.deepEqual(keyboard.poll(1), [input({ [button]: true })]);
+        assert.deepEqual(keyboard.poll(1), [pressed(buttons)]);
       });
     }
   }
@@ -67,8 +69,8 @@ describe("R1 keyboard", () => {
     const { keyboard, down } = setup();
     for (const code of ["KeyD", "KeyW", "KeyF", "KeyH", "ArrowLeft", "ArrowUp", "Comma", "Period"]) down(code);
     assert.deepEqual(keyboard.poll(2), [
-      input({ right: true, jump: true, gather: true, superPower: true }),
-      input({ left: true, jump: true, gather: true, punch: true }),
+      input({ right: true, jump: true, up: true, gather: true, superPower: true }),
+      input({ left: true, jump: true, up: true, gather: true, punch: true }),
     ]);
   });
 
@@ -116,8 +118,8 @@ describe("R1 keyboard", () => {
 
 describe("R13 keyboard timing", () => {
   it("GIVEN a key pressed and released between two polls WHEN polled THEN it counts for exactly one poll", () => {
-    const codes = { ...P1, ...P2, Enter: "start" } as const;
-    for (const [code, button] of Object.entries(codes)) {
+    const codes = { ...P1, ...P2, Enter: ["start"] } as const;
+    for (const [code, [button]] of Object.entries(codes)) {
       const { keyboard, down, up } = setup();
       keyboard.poll(2);
       down(code);
@@ -131,7 +133,7 @@ describe("R13 keyboard timing", () => {
     const { keyboard, down, up } = setup();
     down("ArrowUp");
     up("ArrowUp");
-    assert.deepEqual(keyboard.poll(2), [input(), input({ jump: true })]);
+    assert.deepEqual(keyboard.poll(2), [input(), input({ jump: true, up: true })]);
   });
 
   it("GIVEN a held key that repeats WHEN released after a poll THEN it is not reported again", () => {

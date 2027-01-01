@@ -11,7 +11,8 @@ npm install     # only the first time
 npm run dev
 ```
 
-Open the address it prints (<http://localhost:5173>) in Chrome. To change between 1 and 2 players, reload the page.
+Open the address it prints (<http://localhost:5173>) in Chrome. To change between 1 and 2 players, open
+the pause menu and go back to the start screen.
 
 | Command | What it does |
 | --- | --- |
@@ -26,7 +27,7 @@ A black hole opened over the forest. The turtle boss and the hunter came out and
 Rabbit (player 1) and Gorilla (player 2) get it back. Gather fruit, defeat the mushrooms and flying
 turtles, and beat the boss at the end of each level: the hunter in level 1, and the turtle boss in level 2.
 
-| | Move | Jump | Gather | Punch | Super power | Pause, go on, play again |
+| | Move | Jump | Gather | Punch | Super power | Pause menu, confirm, play again |
 | --- | --- | --- | --- | --- | --- | --- |
 | Keyboard, player 1 | A / D | W | F | G | H | Enter |
 | Keyboard, player 2 | ← / → | ↑ | 1st key right of M | 2nd key right of M | 3rd key right of M | Enter |
@@ -48,6 +49,10 @@ turtles, and beat the boss at the end of each level: the hunter in level 1, and 
 - The turtle boss throws ink. A monster grows out of the puddle. Nothing defeats it, but it goes away after 5 seconds.
 - New fruit appears during a boss fight, so you can bring your partner back.
 - After level 1, level 2 starts by itself. When everybody is out, the same level starts again.
+- The pause menu goes on with the game, restarts the level, starts any level, or goes back to the start screen. Choose with
+  the stick, W and S, or ↑ and ↓. Confirm with the gather button, Enter, + or −.
+- The start screen works with a controller too: the stick chooses 1 or 2 players, and the gather button, + or − starts.
+- The screen of the computer stays awake while you play. It can sleep during a pause and on the start screen.
 - The start screen changes the language: French (the default), English or Spanish. All texts are in
   `src/adapters/browser/texts.ts`.
 - Hold jump to jump higher.
@@ -95,9 +100,9 @@ writes its own adapters, the code that connects a port to the real thing.
 
 | Where | What |
 | --- | --- |
-| `src/core/` | The rules: level, movement, lives, fruit, powers, enemies, bosses, pause. No browser code. |
+| `src/core/` | The rules: level, movement, lives, fruit, powers, enemies, bosses, pause menu. No browser code. |
 | `src/core/ports.ts` | The ports: `InputSource` (which buttons are down) and `Renderer` (draw this). |
-| `src/adapters/browser/` | The browser adapters: keyboard, Switch 2 controllers, canvas, texts. |
+| `src/adapters/browser/` | The browser adapters: keyboard, Switch 2 controllers, canvas, texts, screen lock. |
 | `src/main.ts` | Puts the pieces together. |
 
 To add a platform, write these three things and leave `src/core/` as it is:

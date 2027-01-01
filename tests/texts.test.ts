@@ -42,7 +42,7 @@ describe("R21 texts", () => {
   });
 
   it("GIVEN French and Spanish WHEN read THEN they have no English words", () => {
-    const english = /(?<!\p{L})(the|and|you|your|with|press|hold|player|players|key|right|left|stick|move|jump|gather|punch|power|controller|connected|connect|pick|picked|list|game|over|level|again|friend|lives|needs|out|paused|sideways|get|try|play|button|lights)(?!\p{L})/iu;
+    const english = /(?<!\p{L})(the|and|you|your|with|press|hold|player|players|key|right|left|stick|move|jump|gather|punch|power|controller|connected|connect|pick|picked|list|game|over|level|again|friend|lives|needs|out|paused|sideways|get|try|play|button|lights|restart|choose|confirm|screen|back)(?!\p{L})/iu;
     for (const language of ["fr", "es"] as const) {
       for (const [name, text] of all[language]) assert.doesNotMatch(withoutNames(text), english, `${language} ${name}: ${text}`);
     }

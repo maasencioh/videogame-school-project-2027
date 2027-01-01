@@ -305,7 +305,7 @@ describe("R11 replaceable ports", () => {
   });
 
   it("GIVEN NO_INPUT WHEN somebody tries to change it THEN it stays all released", () => {
-    assert.deepEqual({ ...NO_INPUT }, { left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false });
+    assert.deepEqual({ ...NO_INPUT }, { left: false, right: false, up: false, down: false, jump: false, gather: false, punch: false, superPower: false, start: false });
     assert.ok(Object.isFrozen(NO_INPUT));
   });
 });
