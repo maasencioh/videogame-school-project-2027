@@ -10,6 +10,7 @@ import {
   BOSS_SIZE,
   SUPER_HITS,
   type Boss,
+  type Flames,
   type Ink,
 } from "./boss.ts";
 import { TILE, type Fruit, type Level, type Point } from "./level.ts";
@@ -124,6 +125,8 @@ export interface GameState {
   boss?: Boss;
   /** At most one at a time. */
   ink?: Ink;
+  /** The fire of the old dragon. At most one at a time. */
+  flames?: Flames;
   cameraX: number;
   /** "won" means this level. */
   status: "playing" | "won" | "lost";

@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { BOSS_SIZE, INK_SIZE } from "../../src/core/game.ts";
+import { BOSS_HITS, BOSS_SIZE, FIRE, INK_SIZE } from "../../src/core/game.ts";
 import type { Session } from "../../src/core/session.ts";
+import { BOSS_PUNCH_FROM_MIDDLE } from "../harness.ts";
 import { createFakeBluetooth } from "../fakeBluetooth.ts";
 import type { FakeModel } from "../fakeBluetooth.ts";
 import { RIGHT_STICK, report, stick } from "../switch2Report.ts";
@@ -529,7 +530,7 @@ test.describe("R21 languages", () => {
       await open(page, language);
       await start(page, "coop");
       const everything: Drawn[] = [];
-      type Change = { lives0?: number; lives1?: number; charge?: number; status?: "playing" | "lost" | "won"; isLastLevel?: boolean; boss?: "hunter" | "turtleBoss" };
+      type Change = { lives0?: number; lives1?: number; charge?: number; status?: "playing" | "lost" | "won"; isLastLevel?: boolean; boss?: "hunter" | "turtleBoss" | "oldDragon" };
       /** Returns the texts of this picture. */
       const change = async (values: Change, name: string) => {
         await page.evaluate((v) => {
@@ -551,7 +552,7 @@ test.describe("R21 languages", () => {
         return texts;
       };
       const said = (texts: Drawn[]) => texts.map(({ words: text }) => text).join(" | ");
-      const names = { fr: [/chasseur/i, /tortue/i], en: [/hunter/i, /turtle/i], es: [/cazador/i, /tortuga/i] }[language];
+      const names = { fr: [/chasseur/i, /tortue/i, /vieux dragon/i], en: [/hunter/i, /turtle/i, /old dragon/i], es: [/cazador/i, /tortuga/i, /viejo dragón/i] }[language];
       const before = await change({ lives1: 0, charge: 5 }, "out-and-super");
       for (const name of names) expect(said(before), "no health bar before the fight").not.toMatch(name);
       await page.keyboard.press("Enter");
@@ -564,7 +565,7 @@ test.describe("R21 languages", () => {
       const levelWon = said(await change({ status: "won" }, "level-won"));
       const gameWon = said(await change({ status: "won", isLastLevel: true }, "won"));
       expect(gameWon, "the end of the game is another message than the end of a level").not.toBe(levelWon);
-      for (const [i, boss] of (["hunter", "turtleBoss"] as const).entries()) {
+      for (const [i, boss] of (["hunter", "turtleBoss", "oldDragon"] as const).entries()) {
         const fight = await change({ boss }, `fight-${boss}`);
         const name = fight.find(({ words: text }) => names[i]!.test(text));
         expect(name, `B11 the name of the ${boss} in ${language}: ${said(fight)}`).toBeDefined();
@@ -799,7 +800,7 @@ test.describe("R17 what the picture shows", () => {
     ${CHANGED}`;
 
   // Players must see that he rests, because that is the moment to punch him. The hunter's rest is with his stuck axe.
-  for (const [kind, attack] of [["hunter", "jumping"], ["turtleBoss", "throwing"]] as const) {
+  for (const [kind, attack] of [["hunter", "jumping"], ["turtleBoss", "throwing"], ["oldDragon", "burning"]] as const) {
     const names = ["walking", "punchWarning", "punching", "superWarning", attack, "resting", "defeated"];
     test(`B11 L2 GIVEN the ${kind} WHEN he walks, warns, attacks, rests, flickers, is hit or is defeated THEN each can be told from the others`, async ({ page }) => {
       const shots = await pictures(page, `
@@ -810,7 +811,7 @@ test.describe("R17 what the picture shows", () => {
         for (const name of ${JSON.stringify(names)}) {
           as({ state: name, landingX: name === "jumping" ? landingX : name === "resting" && boss.kind === "hunter" ? 212 : undefined }); shots[name] = draw();
         }
-        for (let n = ${kind === "hunter" ? 10 : 15}; n > 0; n--) { as({ hitsLeft: n }); shots["hits " + n] = draw(); shots["columns " + n] = changed(); }
+        for (let n = ${BOSS_HITS[kind]}; n > 0; n--) { as({ hitsLeft: n }); shots["hits " + n] = draw(); shots["columns " + n] = changed(); }
         as({});
         const normal = pixels();
         /** Not pixel by pixel: Chrome may draw all edges slightly differently, which is less than 1% of the picture. A see-through boss is more than 3%. */
@@ -829,7 +830,7 @@ test.describe("R17 what the picture shows", () => {
       const states = names.map((name) => shots[name]);
       expect(new Set(states).size, "every state looks different").toBe(states.length);
       const bars = Object.keys(shots).filter((name) => name.startsWith("hits "));
-      expect(new Set(bars.map((name) => shots[name])).size, "the health bar shows every hit").toBe(kind === "hunter" ? 10 : 15);
+      expect(new Set(bars.map((name) => shots[name])).size, "the health bar shows every hit").toBe(BOSS_HITS[kind]);
       expect(Number(shots.flickers)).toBeGreaterThan(8);
       expect(Number(shots.flickers)).toBeLessThan(40);
       if (kind === "hunter") expect(Number(shots.mark), "the mark of the landing place").toBeGreaterThan(5);
@@ -884,8 +885,8 @@ test.describe("R17 what the picture shows", () => {
     }
   });
 
-  test("L3 GIVEN a boss who punches WHEN drawn THEN his fist goes as far as the punch hits, 40 px from his middle, to the side he looks at", async ({ page }) => {
-    for (const kind of ["hunter", "turtleBoss"] as const) {
+  test("L3 GIVEN a boss who punches WHEN drawn THEN his fist or claw goes as far as the punch hits, to the side he looks at", async ({ page }) => {
+    for (const kind of ["hunter", "turtleBoss", "oldDragon"] as const) {
       const shots = await pictures(page, `
         state.boss.kind = "${kind}";
         ${BOSS_HERE}
@@ -899,8 +900,8 @@ test.describe("R17 what the picture shows", () => {
         return shots;`);
       const half = BOSS_SIZE[kind].width / 2;
       for (const reach of [Number(shots[1]) - half, Number(shots[-1]) + half]) {
-        expect(reach, `${kind}`).toBeGreaterThan(36);
-        expect(reach, `${kind}`).toBeLessThan(44);
+        expect(reach, `${kind}`).toBeGreaterThan(BOSS_PUNCH_FROM_MIDDLE[kind] - 4);
+        expect(reach, `${kind}`).toBeLessThan(BOSS_PUNCH_FROM_MIDDLE[kind] + 4);
       }
     }
   });
@@ -957,11 +958,80 @@ test.describe("R17 what the picture shows", () => {
   });
 });
 
+test("D5 D6 GIVEN the dragon in his arena WHEN he breathes in and when it burns THEN the mark and the flames are drawn where the rules say, to both sides", async ({ page }) => {
+  await open(page, "en", "/?level=3");
+  await start(page, "coop");
+  await goToTheBoss(page);
+  await freeze(page);
+  for (const facing of [1, -1]) {
+    const found = await page.evaluate(({ facing, FIRE, size }) => {
+      const game = (window as unknown as TestWindow).__game;
+      const { state } = game;
+      const boss = state.boss!;
+      const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
+      const scale = Math.floor(Math.min(canvas.width / 320, canvas.height / (state.level.height * 16)));
+      const border = Math.floor((canvas.width - 320 * scale) / 2);
+      const feet = boss.groundY + size.height;
+      const top = canvas.height - state.level.height * 16 * scale;
+      const middle = state.cameraX + 160 - facing * 70;
+      Object.assign(boss, { x: middle - size.width / 2, y: boss.groundY, facing, safeSteps: 0, hurtSteps: 0, state: "resting", stepsLeft: 60 });
+      state.players.forEach((p, i) => Object.assign(p, { x: middle - facing * (60 + i * 14), safeSteps: 0 }));
+      state.fruits.length = state.enemies.length = 0;
+      /** The picture of the level, in rows from `from` to `to` px and all its columns. */
+      const pixels = (from: number, to: number) => {
+        game.advance(0);
+        return canvas.getContext("2d")!.getImageData(border, top + from * scale, 320 * scale, (to - from) * scale).data;
+      };
+      /** Where two pictures differ: columns measured from his middle forwards, and how high above the ground. */
+      const compare = (from: number, a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+        const columns = new Set<number>();
+        let high = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          if (Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!) <= 40) continue;
+          const column = Math.floor(((i / 4) % (320 * scale)) / scale);
+          columns.add(Math.round((column + 0.5 + state.cameraX - middle) * facing - 0.5));
+          high = Math.max(high, feet - from - Math.floor(i / 4 / (320 * scale)) / scale);
+        }
+        const inside = [...columns].filter((x) => x >= FIRE.near && x < FIRE.far).length / (FIRE.far - FIRE.near);
+        return { near: Math.min(...columns), far: Math.max(...columns), inside, high };
+      };
+      // The ground below the feet: his shadow is there in both pictures.
+      for (let i = 0; i < 5; i++) pixels(feet, feet + 6);
+      const ground = pixels(feet, feet + 6);
+      Object.assign(boss, { state: "superWarning", stepsLeft: 30 });
+      const mark = compare(feet, ground, pixels(feet, feet + 6));
+      Object.assign(boss, { state: "resting", stepsLeft: 60 });
+      const air = pixels(feet - 48, feet);
+      const width = FIRE.far - FIRE.near;
+      state.flames = { x: facing === 1 ? middle + FIRE.near : middle - FIRE.far, y: feet - FIRE.height, width, stepsLeft: 90 };
+      const flames = compare(feet - 48, air, pixels(feet - 48, feet));
+      return { mark, flames };
+    }, { facing, FIRE, size: BOSS_SIZE.oldDragon });
+    console.log(`D5 D6 ${facing}: ${JSON.stringify(found)}`);
+    await page.waitForTimeout(50);
+    await page.screenshot({ path: `${SCREENS}/26-flames-${facing}.png` });
+    await page.evaluate(() => {
+      const { state } = (window as unknown as TestWindow).__game;
+      delete state.flames;
+      Object.assign(state.boss!, { state: "superWarning", stepsLeft: 30 });
+    });
+    await page.waitForTimeout(50);
+    await page.screenshot({ path: `${SCREENS}/27-fire-warning-${facing}.png` });
+    for (const [name, { near, far, inside }] of Object.entries(found)) {
+      expect(Math.abs(near - FIRE.near), `${name} starts ${near}px in front of his middle`).toBeLessThanOrEqual(5);
+      expect(Math.abs(far - FIRE.far), `${name} ends at ${far}px`).toBeLessThanOrEqual(5);
+      expect(inside, `${name} covers the ground`).toBeGreaterThan(0.8);
+    }
+    expect(found.flames.high, "about as high as they hurt").toBeGreaterThan(FIRE.height - 6);
+    expect(found.flames.high, "about as high as they hurt").toBeLessThan(FIRE.height + 10);
+  }
+});
+
 test.describe("L5 on a big screen", () => {
   // The line with the keys below the game takes some of the height.
   test.use({ viewport: { width: 1728, height: 970 }, deviceScaleFactor: 2 });
-  test("GIVEN both levels on 3456 x 1798 WHEN both players use their super powers in the fight THEN one picture takes far less than 16 ms", async ({ page }) => {
-    for (const level of [1, 2]) {
+  test("GIVEN all levels on 3456 x 1798 WHEN both players use their super powers in the fight THEN one picture takes far less than 16 ms", async ({ page }) => {
+    for (const level of [1, 2, 3]) {
       await open(page, "en", `/?level=${level}`);
       await start(page, "coop");
       await goToTheBoss(page);
@@ -987,6 +1057,7 @@ test.describe("L5 on a big screen", () => {
           state.barrels = [{ x: state.cameraX + 100, y: 40, vx: 3, vy: 0 }];
           state.explosions = [{ x: state.cameraX + 160, y: 90, stepsLeft: (n % 12) + 1 }];
           state.ink = { x: state.cameraX + 60, y: ground - 16, vx: 0, vy: 0, state: "monster", stepsLeft: 200 };
+          if (boss!.kind === "oldDragon") state.flames = { x: state.cameraX + 40, y: ground - 16, width: 118, stepsLeft: 180 - n };
           Object.assign(boss!, { state: "superWarning", stepsLeft: (n % 60) + 1, hurtSteps: n % 20 });
           const before = performance.now();
           advance(0);
@@ -1053,15 +1124,15 @@ test.describe("pause and win", () => {
     });
   }
 
-  test("B7 B12 GIVEN ?level=2 WHEN co-op starts THEN it is level 2, and when the turtle boss is beaten the game is won, and Enter begins again at level 1", async ({ page }) => {
+  test("D1 B12 GIVEN ?level=3 WHEN co-op starts THEN it is level 3, and when the old dragon is beaten the game is won, and Enter begins again at level 1", async ({ page }) => {
     await watchTexts(page);
-    await open(page, "en", "/?level=2");
+    await open(page, "en", "/?level=3");
     await start(page, "coop");
-    expect(await look(page)).toMatchObject({ levelNumber: 2, boss: { kind: "turtleBoss", state: "waiting", hitsLeft: 15 } });
-    expect((await drawnTexts(page)).map(({ words }) => words).join(" | ")).toMatch(/level 2/i);
-    await page.screenshot({ path: `${SCREENS}/21-level-2.png` });
+    expect(await look(page)).toMatchObject({ levelNumber: 3, boss: { kind: "oldDragon", state: "waiting", hitsLeft: 20 } });
+    expect((await drawnTexts(page)).map(({ words }) => words).join(" | ")).toMatch(/level 3/i);
+    await page.screenshot({ path: `${SCREENS}/21-level-3.png` });
     await goToTheBoss(page);
-    await page.screenshot({ path: `${SCREENS}/22-turtle-boss.png` });
+    await page.screenshot({ path: `${SCREENS}/22-old-dragon.png` });
     await beatTheBoss(page);
     await page.waitForTimeout(100);
     await page.screenshot({ path: `${SCREENS}/5-won.png` });
@@ -1077,7 +1148,7 @@ test.describe("pause and win", () => {
 });
 
 test("B12 GIVEN an address with a level that does not exist WHEN a game starts THEN it is level 1", async ({ page }) => {
-  for (const level of ["3", "0", "-1", "1.5", "two", ""]) {
+  for (const level of ["4", "0", "-1", "1.5", "two", ""]) {
     await open(page, "en", `/?level=${level}`);
     await start(page, "solo");
     expect((await look(page)).levelNumber, `?level=${level}`).toBe(1);
@@ -1123,12 +1194,12 @@ test.describe("pause menu", () => {
 
     await tapKey(page, "Enter");
     await expectSelected(page, { action: "continue" });
-    for (const option of [{ action: "restart" }, { action: "level", level: 1 }, { action: "level", level: 2 }]) {
+    for (const option of [{ action: "restart" }, { action: "level", level: 1 }, { action: "level", level: 2 }, { action: "level", level: 3 }]) {
       await tapKey(page, "ArrowDown");
       await expectSelected(page, option);
     }
     await tapKey(page, "Comma");
-    await expect.poll(async () => (await look(page)).levelNumber).toBe(2);
+    await expect.poll(async () => (await look(page)).levelNumber).toBe(3);
     expect((await look(page)).paused).toBe(false);
 
     await tapKey(page, "Enter");
@@ -1163,9 +1234,9 @@ test.describe("pause menu", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await watchTexts(page);
     const rows = {
-      fr: [/^continuer/i, /recommencer/i, /niveau 1/i, /niveau 2/i, /accueil|début|départ|menu/i],
-      en: [/^(continue|go on)/i, /restart|again/i, /level 1/i, /level 2/i, /start screen/i],
-      es: [/^(continuar|seguir)/i, /reiniciar|empezar|repetir/i, /nivel 1/i, /nivel 2/i, /inicio/i],
+      fr: [/^continuer/i, /recommencer/i, /niveau 1/i, /niveau 2/i, /niveau 3/i, /accueil|début|départ|menu/i],
+      en: [/^(continue|go on)/i, /restart|again/i, /level 1/i, /level 2/i, /level 3/i, /start screen/i],
+      es: [/^(continuar|seguir)/i, /reiniciar|empezar|repetir/i, /nivel 1/i, /nivel 2/i, /nivel 3/i, /inicio/i],
     };
     for (const language of LANGUAGES) {
       await open(page, language);
@@ -1187,7 +1258,7 @@ test.describe("pause menu", () => {
         expect(squeeze, `"${words}" is squeezed`).toBeGreaterThan(0.85);
       }
       const pictures = [];
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < rows[language].length; i++) {
         pictures.push(await page.locator("#game").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()));
         if (i === 0 || i === 2) await page.screenshot({ path: `${SCREENS}/25-menu-${language}-${i}.png` });
         const before = (await look(page)).selected;
@@ -1195,7 +1266,7 @@ test.describe("pause menu", () => {
         await expect.poll(async () => (await look(page)).selected).not.toEqual(before);
         await page.waitForTimeout(40);
       }
-      expect(new Set(pictures).size, "every selected row looks different").toBe(5);
+      expect(new Set(pictures).size, "every selected row looks different").toBe(rows[language].length);
     }
   });
 });

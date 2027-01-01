@@ -1,4 +1,4 @@
-// How everybody looks: the players, the enemies, the bosses, the ink and the broken trees.
+// How everybody looks: the players, the enemies, the first two bosses, the ink and the broken trees.
 // Everything looks right, around the middle of the feet, in small units: 1 px for the players and enemies, BOSS_SCALE px for
 // the bosses. canvasRenderer.ts decides who stands where and in which pose.
 import {
@@ -18,7 +18,7 @@ import {
 
 export type Ctx = CanvasRenderingContext2D;
 
-const COLOR = {
+export const COLOR = {
   line: "#1c1230",
   tooth: "#fffdf0",
   tongue: "#ff7f96",
@@ -113,7 +113,7 @@ interface ArmPose {
 }
 
 /** Everybody punches with the back arm, across the body. The front arm stays near the chest, or does the super attack. */
-interface Arm {
+export interface Arm {
   shoulder: Spot;
   rest: ArmPose;
   /** Pulled back before a punch, or up in the air before a super attack. */
@@ -135,7 +135,7 @@ interface Hand {
 
 /** The same shapes are needed in every frame, so each one is built only once. */
 const builtShapes = new Map<string, Path2D>();
-function build(path: string): Path2D {
+export function build(path: string): Path2D {
   let shape = builtShapes.get(path);
   if (!shape) {
     shape = new Path2D(path);
@@ -148,7 +148,7 @@ function build(path: string): Path2D {
  * A shape with a dark line around it. Path has the letters of SVG: M to start, L a line, Q and C a curve, Z to close.
  * Only for paths that do not change from frame to frame: every new one stays in memory.
  */
-function paint(ctx: Ctx, color: string, path: string, line = 0.7, edge = COLOR.line): void {
+export function paint(ctx: Ctx, color: string, path: string, line = 0.7, edge = COLOR.line): void {
   const shape = build(path);
   if (line) {
     ctx.lineJoin = "round";
@@ -160,7 +160,7 @@ function paint(ctx: Ctx, color: string, path: string, line = 0.7, edge = COLOR.l
   ctx.fill(shape);
 }
 
-function stroke(ctx: Ctx, color: string, width: number, path: string): void {
+export function stroke(ctx: Ctx, color: string, width: number, path: string): void {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = color;
@@ -169,7 +169,7 @@ function stroke(ctx: Ctx, color: string, width: number, path: string): void {
 }
 
 /** An arm from shoulder to hand. Returns where the hand is, so the caller can draw a fist or a glove there. */
-function limb(ctx: Ctx, arm: Arm, reach: number, line = COLOR.line, lineWidth = 0.7): Hand {
+export function limb(ctx: Ctx, arm: Arm, reach: number, line = COLOR.line, lineWidth = 0.7): Hand {
   const { shoulder, rest, width } = arm;
   const target = reach < 0 ? arm.back : arm.out;
   const amount = Math.abs(reach);
@@ -216,7 +216,7 @@ function drawGlove(ctx: Ctx, hand: Hand, turn: number): void {
 }
 
 /** A bare fist with knuckles, or with claws. */
-function drawFist(ctx: Ctx, color: string, shade: string, hand: Hand, turn: number, claws = false): void {
+export function drawFist(ctx: Ctx, color: string, shade: string, hand: Hand, turn: number, claws = false): void {
   atHand(ctx, hand, turn, (line) => {
     if (claws) for (const y of [-0.6, 0, 0.6]) paint(ctx, COLOR.tooth, `M.6 ${y - 0.3} L1.9 ${y + 0.15} L.6 ${y + 0.3}Z`, line * 0.7);
     paint(ctx, color, "M-.95 -.75 L.5 -1 Q1.1 -.85 1.05 -.1 L1 .7 Q.7 1 0 1 L-.9 .8Z", line);
@@ -235,7 +235,7 @@ function drawWristband(ctx: Ctx, hand: Hand, turn: number): void {
 }
 
 /** A slanted eye: its inner corner is low, so the look is angry. */
-function drawEye(ctx: Ctx, path: string, pupilX: number, pupilY: number, color = COLOR.tooth, size = 0.5): void {
+export function drawEye(ctx: Ctx, path: string, pupilX: number, pupilY: number, color = COLOR.tooth, size = 0.5): void {
   paint(ctx, color, path, 0.35);
   ellipse(ctx, COLOR.line, pupilX, pupilY, size, size * 1.15);
 }
@@ -389,7 +389,7 @@ function drawGorilla(ctx: Ctx, reach: number): void {
 /** Tired is the time after an attack: a good moment to hit him. Dizzy is defeated. */
 type Mood = "fierce" | "tired" | "dizzy";
 
-interface BossPose {
+export interface BossPose {
   /** -1 pulled back, 0 at rest, 1 stretched. */
   punch: number;
   superArm: number;
@@ -531,7 +531,7 @@ function drawVessel(ctx: Ctx): void {
 }
 
 /** A drop flies off his forehead. */
-function drawSweat(ctx: Ctx, x: number, y: number, tick: number): void {
+export function drawSweat(ctx: Ctx, x: number, y: number, tick: number): void {
   const part = (tick % SWEAT_STEPS) / SWEAT_STEPS;
   ctx.save();
   ctx.translate(x + 3 * part, y - 3 * part + 7 * part ** 2);
@@ -629,7 +629,8 @@ function drawDefeatedTurtle(ctx: Ctx): void {
   ctx.restore();
 }
 
-export function drawBossFigure(ctx: Ctx, kind: Boss["kind"], pose: BossPose): void {
+/** The hunter and the turtle boss. The old dragon is in dragon.ts. */
+export function drawBossFigure(ctx: Ctx, kind: Exclude<Boss["kind"], "oldDragon">, pose: BossPose): void {
   const { punch, superArm, step, mood, tick } = pose;
   const lean = -LEAN * (punch + Math.max(0, superArm));
   ctx.save();
@@ -815,7 +816,7 @@ export function drawStump(ctx: Ctx, x: number, y: number, width: number, wood: W
 }
 
 // --- simple shapes, also for the rest of the picture ---
-function mix(from: number, to: number, amount: number): number {
+export function mix(from: number, to: number, amount: number): number {
   return from + (to - from) * amount;
 }
 

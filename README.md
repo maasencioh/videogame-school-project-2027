@@ -23,9 +23,10 @@ the pause menu and go back to the start screen.
 
 ## How to play
 
-A black hole opened over the forest. The turtle boss and the hunter came out and cut down all the trees to steal the fruit.
-Rabbit (player 1) and Gorilla (player 2) get it back. Gather fruit, defeat the mushrooms and flying
-turtles, and beat the boss at the end of each level: the hunter in level 1, and the turtle boss in level 2.
+A black hole opened over the forest. The turtle boss, the hunter and an old dragon came out and cut down all the trees
+to steal the fruit. Rabbit (player 1) and Gorilla (player 2) get it back. Gather fruit, defeat the mushrooms and flying
+turtles, and beat the boss at the end of each level: the hunter in level 1, the turtle boss in level 2, and the old
+dragon in level 3.
 
 | | Move | Jump | Gather | Punch | Super power | Pause menu, confirm, play again |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -43,14 +44,17 @@ turtles, and beat the boss at the end of each level: the hunter in level 1, and 
 - Mushrooms walk and turtles fly. Punch them or jump on them to defeat them.
 - A boss fight starts when the last screen of the level is in view. Nobody can leave that screen until the boss is beaten.
   A sign above the boss warns before each attack. Only his attacks hurt, touching him does not.
-- The hunter needs 10 hits and the turtle boss 15. A punch or a jump on his head is 1 hit, a super power is 3.
-  A jump on his head throws you off to the side.
+- The hunter needs 10 hits, the turtle boss 15 and the old dragon 20. A punch or a jump on top of him
+  is 1 hit, a super power is 3. A jump on top of him throws you off to the side.
 - The hunter jumps to the red mark on the ground. Walk away from it, and punch him while his axe is stuck.
 - The turtle boss flies just above the ground in his vessel, also in front of the platforms. He gets tired after each
   attack: punch him while his tongue hangs out. His super attack is ink. A monster
   grows out of the puddle. Nothing defeats it, but it goes away after 5 seconds.
+- The old dragon swipes with a long arm. Hit his shell, not his head. His super attack burns the red part
+  of the ground in front of him, for 3 seconds. Go behind him, farther away or onto a platform. Then he pants for 2
+  seconds: hit him. Fire does not burn fruit.
 - New fruit appears during a boss fight, so you can bring your partner back.
-- After level 1, level 2 starts by itself. When everybody is out, the same level starts again.
+- After each level, the next one starts by itself. When everybody is out, the same level starts again.
 - The pause menu goes on with the game, restarts the level, starts any level, or goes back to the start screen. Choose with
   the stick, W and S, or ↑ and ↓. Confirm with the gather button, Enter, + or −.
 - The start screen works with a controller too: the stick chooses 1 or 2 players, and the gather button, + or − starts.
@@ -78,8 +82,8 @@ Nintendo does not document how these controllers work, so a controller update co
 
 ## Draw a level
 
-Levels are text. Change `src/levels/level1.ts` or `level2.ts` and save. To start at level 2 while you try things out, open
-<http://localhost:5173/?level=2> (only with `npm run dev`).
+Levels are text. Change `src/levels/level1.ts`, `level2.ts` or `level3.ts` and save. To start at level 3 while you try things out,
+open <http://localhost:5173/?level=3> (only with `npm run dev`).
 
 | Character | Meaning |
 | --- | --- |
@@ -89,7 +93,7 @@ Levels are text. Change `src/levels/level1.ts` or `level2.ts` and save. To start
 | `e` | mushroom, walks on the ground |
 | `t` | turtle, flies around this place |
 | `P` | start (exactly one) |
-| `F`, `H` or `T` | the end: a flag, the hunter or the turtle boss (exactly one of them) |
+| `F`, `H`, `T` or `D` | the end: a flag, the hunter, the turtle boss or the old dragon (exactly one of them) |
 | `.` or space | empty |
 
 A jump goes 3 tiles up and 4 tiles across. The screen shows 20 tiles across and the full height of the level, so

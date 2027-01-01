@@ -10,6 +10,7 @@ import {
   BOSS_PUNCH_STEPS,
   BOSS_SIZE,
   EXPLOSION_STEPS,
+  FIRE_WARNING_STEPS,
   FRENZY_STEPS,
   FULL_CHARGE,
   INK_HAND,
@@ -22,6 +23,7 @@ import {
   PUNCH_WARNING_STEPS,
   SUPER_WARNING_STEPS,
   VIEW_WIDTH,
+  burningGround,
   clamp,
   isFighting,
   type Barrel,
@@ -30,8 +32,9 @@ import {
   type GameState,
   type Player,
 } from "../../core/game.ts";
-import { TILE, type Fruit, type Point } from "../../core/level.ts";
+import { TILE, type Fruit, type Level, type Point } from "../../core/level.ts";
 import type { MenuOption, PauseMenu, Renderer } from "../../core/ports.ts";
+import { drawBreath, drawDragon, drawEmbers, drawFlames, drawGlow } from "./dragon.ts";
 import {
   BOSS_SCALE,
   burst,
@@ -87,9 +90,11 @@ interface Place {
   dirt: string;
   dirtSpot: string;
   grass: string;
+  /** The forest burns behind the hills, and embers fly. */
+  burning?: true;
 }
 
-/** One for each level: a day, and an evening. */
+/** One for each level: a day, an evening and a night. */
 const PLACES: Place[] = [
   {
     sky: ["#8fd8ff", "#8fd8ff"],
@@ -111,6 +116,17 @@ const PLACES: Place[] = [
     dirt: "#7d5668",
     dirtSpot: "#664456",
     grass: "#3f9a7c",
+  },
+  {
+    sky: ["#150f2c", "#8a2a22"],
+    cloud: "#3a2638",
+    hill: "#5b2530",
+    field: "#6a2f38",
+    tree: { bark: "#2c1d28", shade: "#1a1019", broken: "#b4512c" },
+    dirt: "#3f2a34",
+    dirtSpot: "#2b1c26",
+    grass: "#a59aa4",
+    burning: true,
   },
 ];
 /** Apples, oranges and plums. */
@@ -161,20 +177,21 @@ const COPY_STEPS = FRENZY_STEPS - COPY_EVERY * (FRENZY_PLACES.length + 1);
 const COPY_SIZE = 1.35;
 const BOSS_FLICKER_ALPHA = 0.5;
 /** The part around the feet that a figure can fill, also with an arm or an axe stretched out. Before its own scale. */
-const PICTURE = { x: -32, y: -36, width: 64, height: 44 };
+const PICTURE = { x: -36, y: -38, width: 72, height: 46 };
 let pictureCtx: Ctx | undefined;
 /** Steps to move an arm of a boss to its next place. */
 const ARM_STEPS = 8;
 const WARNING_SPEED = 0.15;
 /** The sign for a punch is this high above the ground, just over the head. */
-const SIGN_HEIGHT: Readonly<Record<Boss["kind"], number>> = { hunter: 58, turtleBoss: 72 };
+const SIGN_HEIGHT: Readonly<Record<Boss["kind"], number>> = { hunter: 58, turtleBoss: 72, oldDragon: 76 };
 /** Where the stars turn around the head of a defeated boss: in front of his middle, and above the ground. */
 const DIZZY_PLACE: Readonly<Record<Boss["kind"], { ahead: number; up: number }>> = {
   hunter: { ahead: -4, up: 42 },
   turtleBoss: { ahead: 8, up: 34 },
+  oldDragon: { ahead: 36, up: 34 },
 };
 /** Space that a defeated boss needs at each side of his middle. */
-const LYING_ROOM = 38;
+const LYING_ROOM: Readonly<Record<Boss["kind"], number>> = { hunter: 38, turtleBoss: 38, oldDragon: 66 };
 const DUST_STEPS = 20;
 const PANEL_WIDTH = 66;
 const PANEL_HEIGHT = 23;
@@ -190,7 +207,7 @@ const HEALTH_HEIGHT = 17;
 const MENU_WIDTH = 200;
 const MENU_ROW_HEIGHT = 17;
 /** From one row to the next. */
-const MENU_ROW_STEP = 20;
+const MENU_ROW_STEP = 19;
 /** Distance between two hearts, and between two fruits of the charge. */
 const ICON_GAP = 9;
 
@@ -217,13 +234,14 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, texts: () => Tex
       ctx.rect(0, 0, VIEW_WIDTH, viewHeight);
       ctx.clip();
       const place = PLACES[(state.levelNumber - 1) % PLACES.length];
-      drawScenery(ctx, place, state.cameraX, viewHeight);
+      drawScenery(ctx, place, state.cameraX, viewHeight, state.tick);
 
       ctx.save();
       ctx.translate(-snap(state.cameraX), 0);
       drawGround(ctx, place, state);
       if (state.level.flag) drawFlag(ctx, state.level.flag);
       if (state.boss?.state === "jumping") drawLandingMark(ctx, state.boss);
+      if (state.boss?.kind === "oldDragon" && state.boss.state === "superWarning") drawFireMark(ctx, state.level, state.boss);
       for (const fruit of state.fruits) drawFruit(ctx, fruit, state.tick);
       for (const enemy of state.enemies) {
         if (enemy.kind === "mushroom") drawMushroom(ctx, enemy);
@@ -234,6 +252,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, texts: () => Tex
       // Behind the players, so a big blast or the frenzy never hides them.
       for (const explosion of won ? [] : state.explosions) drawExplosion(ctx, explosion);
       if (state.boss) drawBoss(ctx, state.boss, state.cameraX, state.tick);
+      if (state.flames) drawFlames(ctx, state.flames, state.tick);
       for (const player of state.players) {
         if (player.frenzySteps > 0 && player.lives > 0 && !won) drawFrenzy(ctx, player, state.cameraX, viewHeight);
       }
@@ -272,12 +291,13 @@ function fitCanvas(canvas: HTMLCanvasElement, viewHeight: number): number {
   return Math.max(1, Math.floor(Math.min(width / VIEW_WIDTH, height / viewHeight)));
 }
 
-function drawScenery(ctx: Ctx, place: Place, cameraX: number, viewHeight: number): void {
+function drawScenery(ctx: Ctx, place: Place, cameraX: number, viewHeight: number, tick: number): void {
   const sky = ctx.createLinearGradient(0, 0, 0, viewHeight - FIELD_HEIGHT);
   place.sky.forEach((color, i) => sky.addColorStop(i, color));
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, VIEW_WIDTH, viewHeight);
   if (place.sun) circle(ctx, place.sun, VIEW_WIDTH * 0.7, viewHeight - FIELD_HEIGHT - 30, 17);
+  if (place.burning) drawGlow(ctx, viewHeight);
   const offset = (cameraX * SCENERY_SPEED) % SCENERY_WIDTH;
   for (let x = -offset; x < VIEW_WIDTH + SCENERY_WIDTH; x += SCENERY_WIDTH) {
     circle(ctx, place.hill, x + 40, viewHeight, 76);
@@ -287,6 +307,7 @@ function drawScenery(ctx: Ctx, place: Place, cameraX: number, viewHeight: number
     circle(ctx, place.cloud, x + 95, 35, 8);
   }
   const fieldY = viewHeight - FIELD_HEIGHT;
+  if (place.burning) drawEmbers(ctx, fieldY, tick);
   rect(ctx, place.field, 0, fieldY, VIEW_WIDTH, FIELD_HEIGHT);
   for (let x = -offset; x < VIEW_WIDTH; x += SCENERY_WIDTH) {
     for (const [stumpX, width] of STUMPS) drawStump(ctx, x + stumpX, fieldY + 4, width, place.tree);
@@ -410,9 +431,10 @@ function drawBoss(ctx: Ctx, boss: Boss, cameraX: number, tick: number): void {
   const defeated = state === "defeated";
   let middleX = boss.x + BOSS_SIZE[kind].width / 2;
   // He needs more room when he lies down, and all of him must be on the screen.
-  if (defeated) middleX = clamp(middleX, cameraX + LYING_ROOM, cameraX + VIEW_WIDTH - LYING_ROOM);
+  if (defeated) middleX = clamp(middleX, cameraX + LYING_ROOM[kind], cameraX + VIEW_WIDTH - LYING_ROOM[kind]);
   const axeStuck = state === "resting" && landingX !== undefined;
-  const warning = state === "punchWarning" ? PUNCH_WARNING_STEPS : SUPER_WARNING_STEPS;
+  const superWarning = kind === "oldDragon" ? FIRE_WARNING_STEPS : SUPER_WARNING_STEPS;
+  const warning = state === "punchWarning" ? PUNCH_WARNING_STEPS : superWarning;
   // Quickly into the pose of the warning, and then he holds it.
   const raised = -Math.min(1, (warning - stepsLeft + 1) / ARM_STEPS);
   let punch = 0;
@@ -421,7 +443,7 @@ function drawBoss(ctx: Ctx, boss: Boss, cameraX: number, tick: number): void {
   else if (state === "punching") punch = Math.min(1, stepsLeft / (BOSS_PUNCH_STEPS / 2));
   else if (state === "superWarning") superArm = raised;
   else if (state === "jumping") superArm = -1;
-  else if (state === "throwing") superArm = 1;
+  else if (state === "throwing" || state === "burning") superArm = 1;
   else if (axeStuck) superArm = Math.min(1, stepsLeft / ARM_STEPS);
 
   ctx.save();
@@ -434,7 +456,9 @@ function drawBoss(ctx: Ctx, boss: Boss, cameraX: number, tick: number): void {
   const step = state === "jumping" ? 1 : state === "walking" ? legStep(boss.x) : 0;
   const mood = defeated ? "dizzy" : state === "resting" && !axeStuck ? "tired" : "fierce";
   const alpha = !defeated && isSeeThrough(boss.safeSteps) ? BOSS_FLICKER_ALPHA : 1;
-  drawFaded(ctx, alpha, (to) => drawBossFigure(to, kind, { punch, superArm, step, mood, tick }));
+  const pose = { punch, superArm, step, mood, tick } as const;
+  if (state === "burning") drawBreath(ctx, tick);
+  drawFaded(ctx, alpha, (to) => (kind === "oldDragon" ? drawDragon(to, pose) : drawBossFigure(to, kind, pose)));
   ctx.restore();
 
   if (state === "superWarning" && kind === "turtleBoss") {
@@ -456,17 +480,28 @@ function drawWarning(ctx: Ctx, color: string, sign: string, x: number, y: number
   text(ctx, color === COLOR.danger ? COLOR.white : COLOR.dark, sign, x, y + 0.5, size * 1.6);
 }
 
+/** A red mark on the ground, and as high as the attack hurts. It gets stronger while the attack comes near. */
+function drawDangerousGround(ctx: Ctx, x: number, y: number, width: number, near: number): void {
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  rect(ctx, COLOR.danger, x, y - TILE, width, TILE);
+  ctx.globalAlpha = 0.45 + 0.4 * near;
+  rect(ctx, COLOR.danger, x, y, width, 5);
+  ctx.restore();
+}
+
+/** Exactly the part of the ground that the dragon will burn. */
+function drawFireMark(ctx: Ctx, level: Level, boss: Boss): void {
+  const { x, width } = burningGround(level, boss);
+  drawDangerousGround(ctx, x, boss.groundY + BOSS_SIZE.oldDragon.height, width, 1 - boss.stepsLeft / FIRE_WARNING_STEPS);
+}
+
 /** Exactly the part of the ground where the axe will hurt. It gets stronger while he comes down. */
 function drawLandingMark(ctx: Ctx, { landingX = 0, groundY, stepsLeft }: Boss): void {
   const near = 1 - stepsLeft / BOSS_JUMP_STEPS;
   const y = groundY + BOSS_SIZE.hunter.height;
-  ctx.save();
-  ctx.globalAlpha = 0.3;
-  rect(ctx, COLOR.danger, landingX - AXE_REACH, y - TILE, AXE_REACH * 2, TILE);
-  ctx.globalAlpha = 0.45 + 0.4 * near;
-  rect(ctx, COLOR.danger, landingX - AXE_REACH, y, AXE_REACH * 2, 5);
-  ellipse(ctx, COLOR.dark, landingX, y + 2.5, 4 + 10 * near, 2);
-  ctx.restore();
+  drawDangerousGround(ctx, landingX - AXE_REACH, y, AXE_REACH * 2, near);
+  ellipse(ctx, COLOR.shade, landingX, y + 2.5, 4 + 10 * near, 2);
   const arrowY = y - 30 - 4 * Math.abs(Math.sin(stepsLeft * WARNING_SPEED));
   shape(ctx, COLOR.dark, [landingX - 9, arrowY - 9], [landingX + 9, arrowY - 9], [landingX, arrowY + 2]);
   shape(ctx, COLOR.danger, [landingX - 7, arrowY - 8], [landingX + 7, arrowY - 8], [landingX, arrowY]);
