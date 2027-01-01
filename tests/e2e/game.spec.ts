@@ -17,8 +17,10 @@ const SCREENS = "test-results/screens";
 const look = (page: Page) =>
   page.evaluate(() => {
     const { state, paused } = (window as unknown as TestWindow).__game;
-    const { tick, status, cameraX, players, fruits, enemies, barrels, explosions } = state;
+    const { tick, status, cameraX, players, fruits, enemies, barrels, explosions, levelNumber, boss } = state;
     return {
+      levelNumber,
+      boss: boss && { kind: boss.kind, state: boss.state, hitsLeft: boss.hitsLeft },
       tick,
       status,
       cameraX,
@@ -47,24 +49,25 @@ test.afterEach(({ page }) => {
 type Language = "fr" | "en" | "es";
 const LANGUAGES = ["fr", "en", "es"] as const;
 /** Open the page and choose a language. English by default, because most tests read English text. */
-async function open(page: Page, language: Language = "en") {
-  await page.goto("/");
+async function open(page: Page, language: Language = "en", address = "/") {
+  await page.goto(address);
   await page.locator(`#lang-${language}`).click();
 }
 
-/** Remember every text that is drawn on the canvas, and where: as a part of its width and height. */
-type Drawn = { words: string; left: number; right: number; y: number };
+/** Remember every text that is drawn on the canvas, and where: as a part of its width and height. Too long texts are squeezed: 1 is not at all. */
+type Drawn = { words: string; left: number; right: number; y: number; squeeze: number };
 const watchTexts = (page: Page) =>
   page.addInitScript(() => {
     const drawn = new Map<string, Drawn>();
     Object.assign(window, { __drawn: drawn });
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (...args) {
-      const [words, x, y] = args;
+      const [words, x, y, maxWidth = Number.POSITIVE_INFINITY] = args;
       const { a, d, e, f } = this.getTransform();
-      const { actualBoundingBoxLeft, actualBoundingBoxRight } = this.measureText(words);
+      const { actualBoundingBoxLeft, actualBoundingBoxRight, width: textWidth } = this.measureText(words);
+      const squeeze = Math.min(1, maxWidth / textWidth);
       const { width, height } = this.canvas;
-      const place = { words, left: (e + a * (x - actualBoundingBoxLeft)) / width, right: (e + a * (x + actualBoundingBoxRight)) / width, y: (f + d * y) / height };
+      const place = { words, left: (e + a * (x - squeeze * actualBoundingBoxLeft)) / width, right: (e + a * (x + squeeze * actualBoundingBoxRight)) / width, y: (f + d * y) / height, squeeze };
       drawn.set(`${words} ${x} ${e}`, place);
       return fillText.apply(this, args);
     };
@@ -79,13 +82,26 @@ async function start(page: Page, mode: "solo" | "coop") {
 
 const moved = (page: Page, player: number, from: number) => expect.poll(async () => Math.abs((await look(page)).players[player]!.x - from));
 
-/** Put every player on the flag, with the camera: R6 pulls back anybody who is off the screen. Walking there is proved by tests/playthrough.test.ts. */
-const putEverybodyOnTheFlag = (page: Page) =>
-  page.evaluate(() => {
+/** Put every player in the arena, with the camera, and wait until the fight starts. Nothing hurts them. Walking there is proved by tests/playthrough.test.ts. */
+async function goToTheBoss(page: Page): Promise<void> {
+  await page.evaluate(() => {
     const { state } = (window as unknown as TestWindow).__game;
     state.cameraX = state.level.width * 16 - 320;
-    for (const p of state.players) Object.assign(p, { x: state.level.flag.x, y: state.level.flag.y });
+    const ground = state.level.boss!.y + 16;
+    for (const [i, p] of state.players.entries()) Object.assign(p, { x: state.cameraX + 200 - i * 30, y: ground - 14, vx: 0, vy: 0, safeSteps: 100_000 });
   });
+  await expect.poll(async () => (await look(page)).boss!.state).not.toBe("waiting");
+}
+/** The last hits, with the real key of the frenzy. */
+async function beatTheBoss(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const { boss, players } = (window as unknown as TestWindow).__game.state;
+    boss!.hitsLeft = 3;
+    players[0]!.charge = 5;
+  });
+  await page.keyboard.press("KeyH");
+  await expect.poll(async () => (await look(page)).status, { intervals: [20] }).toBe("won");
+}
 
 /** Change lives, charge or place of a player by hand, so a test starts where its rule starts. */
 const set = (page: Page, player: number, values: { x?: number; lives?: number; charge?: number; safeSteps?: number; facing?: 1 | -1 }) =>
@@ -482,33 +498,56 @@ test.describe("R21 languages", () => {
     await expectLanguage(page, "es");
   });
 
-  test("GIVEN a game in each language WHEN a player is out, it is paused, lost and won THEN the picture speaks that language, and every text fits", async ({ page }) => {
+  test("GIVEN a game in each language WHEN a player is out, a boss fights, it is paused, lost and won THEN the picture speaks that language, and every text fits", async ({ page }) => {
     await watchTexts(page);
     const words = {} as Record<Language, string[]>;
     for (const language of LANGUAGES) {
       await open(page, language);
       await start(page, "coop");
-      await forgetTexts(page);
-      const change = async (values: { lives0?: number; lives1?: number; charge?: number; status?: "playing" | "lost" | "won" }, name: string) => {
+      const everything: Drawn[] = [];
+      type Change = { lives0?: number; lives1?: number; charge?: number; status?: "playing" | "lost" | "won"; isLastLevel?: boolean; boss?: "hunter" | "turtleBoss" };
+      /** Returns the texts of this picture. */
+      const change = async (values: Change, name: string) => {
         await page.evaluate((v) => {
           const { state } = (window as unknown as TestWindow).__game;
           const [one, two] = state.players;
           Object.assign(one!, { lives: v.lives0 ?? 5, charge: v.charge ?? 0 });
           Object.assign(two!, { lives: v.lives1 ?? 5 });
           state.status = v.status ?? "playing";
+          state.isLastLevel = v.isLastLevel ?? false;
+          if (v.boss) Object.assign(state.boss!, { kind: v.boss, state: "walking" });
         }, values);
+        await page.waitForTimeout(50);
+        await forgetTexts(page);
         await page.waitForTimeout(80);
+        // "×2" is a part of the special fruit, not a message: it goes off the screen with the fruit.
+        const texts = (await drawnTexts(page)).filter(({ words: text }) => text !== "×2");
+        everything.push(...texts);
         await page.screenshot({ path: `${SCREENS}/18-${language}-${name}.png` });
+        return texts;
       };
-      await change({ lives1: 0, charge: 5 }, "out-and-super");
+      const said = (texts: Drawn[]) => texts.map(({ words: text }) => text).join(" | ");
+      const names = { fr: [/chasseur/i, /tortue/i], en: [/hunter/i, /turtle/i], es: [/cazador/i, /tortuga/i] }[language];
+      const before = await change({ lives1: 0, charge: 5 }, "out-and-super");
+      for (const name of names) expect(said(before), "no health bar before the fight").not.toMatch(name);
       await page.keyboard.press("Enter");
       await expect.poll(async () => (await look(page)).paused).toBe(true);
       await change({}, "paused");
       await change({ lives0: 0, lives1: 0, status: "lost" }, "game-over");
-      await change({ status: "won" }, "won");
-      // "×2" is a part of the special fruit, not a message: it goes off the screen with the fruit.
-      const drawn = (await drawnTexts(page)).filter(({ words: text }) => text !== "×2");
-      for (const { words: text, left, right, y } of drawn) {
+      const levelWon = said(await change({ status: "won" }, "level-won"));
+      const gameWon = said(await change({ status: "won", isLastLevel: true }, "won"));
+      expect(gameWon, "the end of the game is another message than the end of a level").not.toBe(levelWon);
+      for (const [i, boss] of (["hunter", "turtleBoss"] as const).entries()) {
+        const fight = await change({ boss }, `fight-${boss}`);
+        const name = fight.find(({ words: text }) => names[i]!.test(text));
+        expect(name, `B11 the name of the ${boss} in ${language}: ${said(fight)}`).toBeDefined();
+        const level = fight.find(({ words: text }) => /1/.test(text) && /n|l/i.test(text))!;
+        expect(name!.y, "below the number of the level").toBeGreaterThan(level.y);
+        expect(name!.y, "at the top of the screen").toBeLessThan(0.25);
+      }
+      const drawn = everything;
+      for (const { words: text, left, right, y, squeeze } of drawn) {
+        expect(squeeze, `"${text}" is squeezed too much to read well`).toBeGreaterThan(0.85);
         expect(left, text).toBeGreaterThan(0);
         expect(right, text).toBeLessThan(1);
         // At the top there are three boxes: a panel on each side and the level in the middle. The panels are 66 of 320 wide, 4 from the edge.
@@ -718,6 +757,62 @@ test.describe("R17 what the picture shows", () => {
     for (const x of JSON.parse(shots[1]!) as number[]) expect(Math.abs(x - 156), "the last moment is at the rabbit").toBeLessThan(60);
   });
 
+  /** A boss at x = 200 in the middle of a fight, alone with the players at the left edge. */
+  const BOSS_HERE = `
+    const boss = state.boss;
+    const ground = boss.y;
+    state.players.forEach((p, i) => { p.x = 10 + i * 14; });
+    const as = (values) => { Object.assign(boss, { x: 200, y: ground, facing: -1, safeSteps: 0, landingX: undefined, state: "walking", stepsLeft: 30 }, values); };
+    as({});
+    ${CHANGED}`;
+
+  for (const [kind, attack] of [["hunter", "jumping"], ["turtleBoss", "throwing"]] as const) {
+    test(`B11 GIVEN the ${kind} WHEN he walks, warns, attacks, rests, flickers, is hit or is defeated THEN each can be told from the others`, async ({ page }) => {
+      const shots = await pictures(page, `
+        state.boss.kind = "${kind}";
+        ${BOSS_HERE}
+        const shots = {};
+        const landingX = ${kind === "hunter" ? 90 : "undefined"};
+        for (const name of ["walking", "punchWarning", "punching", "superWarning", "${attack}", "resting", "defeated"]) {
+          as({ state: name, landingX: name === "jumping" ? landingX : undefined }); shots[name] = draw();
+        }
+        for (let n = ${kind === "hunter" ? 10 : 15}; n > 0; n--) { as({ hitsLeft: n }); shots["hits " + n] = draw(); shots["columns " + n] = changed(); }
+        const normal = draw();
+        let flickers = 0;
+        for (let n = 1; n <= 45; n++) { as({ safeSteps: n }); if (draw() !== normal) flickers += 1; }
+        shots.flickers = String(flickers);
+        as({ state: "jumping", y: ground - 60, landingX: 90 }); const mark = JSON.parse(changed());
+        shots.mark = String(mark.filter((x) => x >= 80 && x < 130).length);
+        return shots;`);
+      const states = ["walking", "punchWarning", "punching", "superWarning", attack, "resting", "defeated"].map((name) => shots[name]);
+      expect(new Set(states).size, "every state looks different").toBe(states.length);
+      const bars = Object.keys(shots).filter((name) => name.startsWith("hits "));
+      expect(new Set(bars.map((name) => shots[name])).size, "the health bar shows every hit").toBe(kind === "hunter" ? 10 : 15);
+      expect(Number(shots.flickers)).toBeGreaterThan(8);
+      expect(Number(shots.flickers)).toBeLessThan(40);
+      if (kind === "hunter") expect(Number(shots.mark), "the mark of the landing place").toBeGreaterThan(5);
+    });
+  }
+
+  test("B11 GIVEN ink WHEN it flies, is a puddle and is a monster THEN each is seen at its place, and looks different", async ({ page }) => {
+    const shots = await pictures(page, `
+      state.boss.kind = "turtleBoss";
+      ${BOSS_HERE}
+      const shots = { none: draw() };
+      for (const name of ["flying", "puddle", "monster"]) {
+        state.ink = { x: 100, y: ground, vx: 0, vy: 0, state: name, stepsLeft: name === "monster" ? 150 : 30 };
+        shots[name] = draw();
+        shots["columns " + name] = changed();
+      }
+      return shots;`);
+    expect(new Set(["none", "flying", "puddle", "monster"].map((name) => shots[name])).size).toBe(4);
+    for (const name of ["flying", "puddle", "monster"]) {
+      const columns = (JSON.parse(shots[`columns ${name}`]!) as number[]).filter((x) => x > 60 && x < 170);
+      expect(columns.length, `${name} is big enough to see`).toBeGreaterThan(5);
+      expect(Math.abs((columns[0]! + columns.at(-1)!) / 2 - 108), `${name} is at its place`).toBeLessThan(10);
+    }
+  });
+
   test("GIVEN a player standing still WHEN they punch or use the frenzy THEN it can be seen", async ({ page }) => {
     await open(page);
     await start(page, "solo");
@@ -795,21 +890,52 @@ test.describe("pause and win", () => {
     });
   }
 
-  test("R8 GIVEN co-op is won WHEN Enter is pressed THEN a fresh co-op game begins", async ({ page }) => {
-    await open(page);
+  test("B7 B12 GIVEN ?level=2 WHEN co-op starts THEN it is level 2, and when the turtle boss is beaten the game is won, and Enter begins again at level 1", async ({ page }) => {
+    await watchTexts(page);
+    await open(page, "en", "/?level=2");
     await start(page, "coop");
-    await putEverybodyOnTheFlag(page);
-    await expect.poll(async () => (await look(page)).status).toBe("won");
+    expect(await look(page)).toMatchObject({ levelNumber: 2, boss: { kind: "turtleBoss", state: "waiting", hitsLeft: 15 } });
+    expect((await drawnTexts(page)).map(({ words }) => words).join(" | ")).toMatch(/level 2/i);
+    await page.screenshot({ path: `${SCREENS}/21-level-2.png` });
+    await goToTheBoss(page);
+    await page.screenshot({ path: `${SCREENS}/22-turtle-boss.png` });
+    await beatTheBoss(page);
     await page.waitForTimeout(100);
     await page.screenshot({ path: `${SCREENS}/5-won.png` });
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await look(page)).status).toBe("playing");
     const fresh = await look(page);
+    expect(fresh.levelNumber).toBe(1);
     expect(fresh.players).toHaveLength(2);
     expect(fresh.players[0]!.x).toBeLessThan(200);
     expect(fresh.players.map((p) => [p.lives, p.charge])).toEqual([[5, 0], [5, 0]]);
     expect(fresh.paused).toBe(false);
   });
+});
+
+test("B12 GIVEN an address with a level that does not exist WHEN a game starts THEN it is level 1", async ({ page }) => {
+  for (const level of ["3", "0", "-1", "1.5", "two", ""]) {
+    await open(page, "en", `/?level=${level}`);
+    await start(page, "solo");
+    expect((await look(page)).levelNumber, `?level=${level}`).toBe(1);
+  }
+});
+
+test("B7 GIVEN the hunter in level 1 WHEN he is beaten THEN there is a message, and level 2 starts by itself", async ({ page }) => {
+  await watchTexts(page);
+  await open(page);
+  await start(page, "solo");
+  expect((await look(page)).boss).toEqual({ kind: "hunter", state: "waiting", hitsLeft: 10 });
+  await goToTheBoss(page);
+  await page.screenshot({ path: `${SCREENS}/23-hunter.png` });
+  await beatTheBoss(page);
+  await page.waitForTimeout(50);
+  await forgetTexts(page);
+  await page.waitForTimeout(80);
+  expect((await drawnTexts(page)).some(({ y }) => y > 0.25 && y < 0.9), "a message in the middle").toBe(true);
+  await page.screenshot({ path: `${SCREENS}/24-level-1-won.png` });
+  await expect.poll(async () => (await look(page)).levelNumber, { timeout: 12_000 }).toBe(2);
+  expect(await look(page)).toMatchObject({ status: "playing", paused: false, players: [{ lives: 5, charge: 0 }] });
 });
 
 test.describe("controllers", () => {

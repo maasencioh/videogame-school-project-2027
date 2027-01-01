@@ -53,6 +53,18 @@ describe("R21 texts", () => {
     assert.deepEqual(same.filter(([, text]) => !/^super/i.test(text)), []);
   });
 
+  it("B11 GIVEN the goal is to beat the two bosses WHEN all texts are read THEN none talks about a flag any more, and one tells to beat them", () => {
+    for (const [language, flag, beat] of [
+      ["fr", /drapeau/i, /\b(bats|battez|battre|vaincs|vaincre|gagne\p{L}* contre)/iu],
+      ["en", /\bflag/i, /\b(beat|defeat)/i],
+      ["es", /bandera/i, /(vence|derrota|gana\p{L}* a)/iu],
+    ] as const) {
+      const texts = [...all[language].values()];
+      assert.deepEqual(texts.filter((text) => flag.test(text)), [], language);
+      assert.ok(texts.some((text) => beat.test(text)), `${language}: no text tells to beat the bosses`);
+    }
+  });
+
   it("GIVEN texts with a number or a name WHEN made THEN both are in the text", () => {
     for (const [language, word] of [["fr", /niveau/i], ["en", /level/i], ["es", /nivel/i]] as const) {
       const texts = TEXTS[language];

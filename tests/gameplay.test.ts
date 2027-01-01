@@ -773,7 +773,7 @@ describe("R11 repeatable", () => {
         for (const p of state.players) {
           assert.ok(Number.isInteger(p.lives) && p.lives >= 0 && p.lives <= 5, `seed ${seed}: ${p.lives} lives`);
           assert.ok(Number.isInteger(p.charge) && p.charge >= 0 && p.charge <= 5, `seed ${seed}: charge ${p.charge}`);
-          assert.ok(p.safeSteps >= 0 && p.safeSteps <= 90, `seed ${seed}: safe for ${p.safeSteps}`);
+          assert.ok(p.safeSteps >= 0 && p.safeSteps <= 150, `seed ${seed}: safe for ${p.safeSteps}`);
           if (p.lives < 5) hurt += 1;
           if (p.lives === 0) continue;
           assert.ok(!insideSolid(level, p), `seed ${seed}: inside the ground\n${drawFrame(state)}`);

@@ -11,6 +11,8 @@ export interface Fruit extends Point {
   special: boolean;
 }
 
+export type BossKind = "hunter" | "turtleBoss";
+
 export interface Level {
   /** In tiles. */
   width: number;
@@ -23,12 +25,17 @@ export interface Level {
   enemies: readonly Point[];
   flyingTurtles: readonly Point[];
   start: Point;
-  flag: Point;
+  /** A level ends with a flag or with a boss, never with both. */
+  flag?: Point;
+  boss?: Point & { kind: BossKind };
 }
 
 const isBlank = (line: string) => line.trim() === "";
 
-/** Reads a level drawn as text: # ground, o fruit, * special fruit, e mushroom, t flying turtle, P start, F flag, space or . empty. */
+/**
+ * Reads a level drawn as text: # ground, o fruit, * special fruit, e mushroom, t flying turtle, P start, space or . empty.
+ * It ends with F flag, H hunter or T turtle boss. A boss fights on the last screen of the level: keep that part flat.
+ */
 export function parseLevel(text: string): Level {
   const lines = text.split(/\r?\n/);
   const first = lines.findIndex((line) => !isBlank(line));
@@ -39,7 +46,7 @@ export function parseLevel(text: string): Level {
   const enemies: Point[] = [];
   const flyingTurtles: Point[] = [];
   const starts: Point[] = [];
-  const flags: Point[] = [];
+  const ends: Pick<Level, "flag" | "boss">[] = [];
 
   rows.forEach((row, ty) => {
     [...row].forEach((char, tx) => {
@@ -63,7 +70,13 @@ export function parseLevel(text: string): Level {
           starts.push(point);
           break;
         case "F":
-          flags.push(point);
+          ends.push({ flag: point });
+          break;
+        case "H":
+          ends.push({ boss: { ...point, kind: "hunter" } });
+          break;
+        case "T":
+          ends.push({ boss: { ...point, kind: "turtleBoss" } });
           break;
         default:
           throw new Error(`Unknown character "${char}" at line ${first + ty + 1}, column ${tx + 1}.`);
@@ -80,11 +93,11 @@ export function parseLevel(text: string): Level {
     enemies,
     flyingTurtles,
     start: exactlyOne(starts, "P (start)"),
-    flag: exactlyOne(flags, "F (flag)"),
+    ...exactlyOne(ends, "F (flag), H (hunter) or T (turtle boss)"),
   };
 }
 
-function exactlyOne(points: Point[], name: string): Point {
-  if (points.length !== 1) throw new Error(`The level needs exactly one ${name}, but it has ${points.length}.`);
-  return points[0];
+function exactlyOne<T>(found: T[], name: string): T {
+  if (found.length !== 1) throw new Error(`The level needs exactly one ${name}, but it has ${found.length}.`);
+  return found[0];
 }

@@ -1,6 +1,22 @@
 // The rules of the game. No clock, no randomness: same level + same inputs = same result.
+import {
+  createBoss,
+  hitBoss,
+  isFighting,
+  isHurtByBoss,
+  loseHits,
+  moveBoss,
+  startOrEndFight,
+  BOSS_HEIGHT,
+  BOSS_WIDTH,
+  SUPER_HITS,
+  type Boss,
+  type Ink,
+} from "./boss.ts";
 import { TILE, type Fruit, type Level, type Point } from "./level.ts";
 import { NO_INPUT, type PlayerCount, type PlayerInput } from "./ports.ts";
+
+export * from "./boss.ts";
 
 /** Visible width in px. The visible height is the whole level. */
 export const VIEW_WIDTH = 320;
@@ -14,8 +30,8 @@ export const BARREL_SIZE = 12;
 export const MAX_LIVES = 5;
 /** Fruits needed for one super power. */
 export const FULL_CHARGE = 5;
-/** After losing a life or coming back, enemies cannot hurt the player for 1.5 s. */
-export const SAFE_STEPS = 90;
+/** After losing a life or coming back, enemies cannot hurt the player for 2.5 s. */
+export const SAFE_STEPS = 150;
 /** How far a punch goes in front of the player's box. Long, so a child does not have to be exact. */
 export const PUNCH_REACH = 20;
 export const BLAST_RADIUS = 64;
@@ -31,13 +47,15 @@ export const EXPLOSION_STEPS = 24;
 // Speeds are px per step (1/60 s). Keep them all under one TILE, so nothing can pass through a wall.
 const WALK_SPEED = 1.5;
 const ACCELERATION = 0.2;
-const GRAVITY = 0.2;
+export const GRAVITY = 0.2;
 const MAX_FALL_SPEED = 6;
 /** Jumps about 3.5 tiles high when held. */
 const JUMP_SPEED = 4.8;
 /** Letting go of jump slows the rise to this, so a tap is a small hop. */
 const SHORT_JUMP_SPEED = 2.5;
 const BOUNCE_SPEED = 3.5;
+/** Sideways after landing on a boss. Faster than a boss walks, so the player comes down beside him. */
+const BOUNCE_OFF_SPEED = 2.5;
 const ENEMY_SPEED = 0.5;
 /** Steps for one time up and down. */
 const FLY_WAVE_STEPS = 120;
@@ -47,7 +65,7 @@ const FLY_RISE_SPEED = 0.6;
 const BARREL_SPEED = 3;
 const BARREL_LIFT = 3;
 
-interface Body {
+export interface Body {
   x: number;
   y: number;
   vx: number;
@@ -74,6 +92,8 @@ export interface Player extends Body {
   blocked: Pick<PlayerInput, "left" | "right">;
   /** Rising from a jump (not from a bounce), so letting go cuts it short. */
   jumping: boolean;
+  /** The side to which a boss threw the player off, until they stand on the ground again. Otherwise 0. */
+  bounceOff: 1 | -1 | 0;
   /** Steps left to draw the punch and the frenzy. */
   punchSteps: number;
   frenzySteps: number;
@@ -95,21 +115,28 @@ export interface GameState {
   level: Level;
   /** Shown on screen: 1 for the first level. */
   levelNumber: number;
+  /** Winning this level wins the game. */
+  isLastLevel: boolean;
   players: Player[];
   enemies: Enemy[];
   fruits: Fruit[];
   barrels: Barrel[];
   explosions: Explosion[];
+  boss?: Boss;
+  /** At most one at a time. */
+  ink?: Ink;
   cameraX: number;
+  /** "won" means this level. */
   status: "playing" | "won" | "lost";
   /** Steps since the start. */
   tick: number;
 }
 
-export function createGame(level: Level, playerCount: PlayerCount, levelNumber = 1): GameState {
+export function createGame(level: Level, playerCount: PlayerCount, levelNumber = 1, isLastLevel = true): GameState {
   const state: GameState = {
     level,
     levelNumber,
+    isLastLevel,
     players: Array.from({ length: playerCount }, (_, i) => ({
       ...startPlace(level, i),
       vx: 0,
@@ -125,6 +152,7 @@ export function createGame(level: Level, playerCount: PlayerCount, levelNumber =
       held: NO_INPUT,
       blocked: NO_INPUT,
       jumping: false,
+      bounceOff: 0,
       punchSteps: 0,
       frenzySteps: 0,
     })),
@@ -135,6 +163,7 @@ export function createGame(level: Level, playerCount: PlayerCount, levelNumber =
     fruits: [...level.fruits],
     barrels: [],
     explosions: [],
+    boss: createBoss(level),
     cameraX: 0,
     status: "playing",
     tick: 0,
@@ -154,11 +183,12 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): void {
   state.tick++;
   fadeEffects(state);
   moveEnemies(state);
+  moveBoss(state);
   state.players.forEach((player, i) => {
     const input = inputs[i] ?? NO_INPUT;
     if (isActive(player)) {
       movePlayer(state, player, input);
-      if (touches(player, state.level.flag, TILE)) {
+      if (state.level.flag && touches(player, state.level.flag, TILE)) {
         Object.assign(player, { finished: true, onGround: true, vx: 0, vy: 0, safeSteps: 0 });
       } else {
         attack(state, player, input);
@@ -169,16 +199,19 @@ export function step(state: GameState, inputs: readonly PlayerInput[]): void {
   // Each rule below runs for all players before the next one, so it does not matter who is player 1.
   moveBarrels(state);
   touchEnemies(state);
+  hitBoss(state);
   fallIntoPits(state);
   gatherFruit(state, inputs);
   moveCamera(state);
+  startOrEndFight(state);
 
   const playersLeft = state.players.filter((player) => player.lives > 0);
-  if (playersLeft.length === 0) state.status = "lost";
+  if (state.boss?.state === "defeated") state.status = "won"; // also when the last player is out in the same step
+  else if (playersLeft.length === 0) state.status = "lost";
   else if (playersLeft.every((player) => player.finished)) state.status = "won";
 }
 
-function isActive(player: Player): boolean {
+export function isActive(player: Player): boolean {
   return player.lives > 0 && !player.finished;
 }
 
@@ -228,7 +261,8 @@ function movePlayer(state: GameState, player: Player, input: PlayerInput): void 
   player.blocked = { left: player.blocked.left && input.left, right: player.blocked.right && input.right };
   const direction = Number(input.right && !player.blocked.right) - Number(input.left && !player.blocked.left);
   if (direction !== 0) player.facing = direction > 0 ? 1 : -1;
-  player.vx = approach(player.vx, direction * WALK_SPEED, ACCELERATION);
+  // Thrown off by a boss, the player keeps flying to that side unless they steer.
+  player.vx = approach(player.vx, direction * WALK_SPEED || player.bounceOff * BOUNCE_OFF_SPEED, ACCELERATION);
 
   if (input.jump && !player.held.jump && player.onGround) {
     player.vy = -JUMP_SPEED;
@@ -242,6 +276,7 @@ function movePlayer(state: GameState, player: Player, input: PlayerInput): void 
   // Nobody leaves the screen sideways: a leader waits at the edge for the other player.
   player.x = clamp(player.x, state.cameraX, state.cameraX + VIEW_WIDTH - PLAYER_WIDTH);
   player.onGround = fall(state.level, player, PLAYER_WIDTH, PLAYER_HEIGHT);
+  if (player.onGround) player.bounceOff = 0;
   if (player.vy >= 0) player.jumping = false;
   if (player.onGround && isFullyOnGround(state.level, player)) player.safePlace = { x: player.x, y: player.y };
 }
@@ -250,10 +285,8 @@ function movePlayer(state: GameState, player: Player, input: PlayerInput): void 
 function attack(state: GameState, player: Player, input: PlayerInput): void {
   if (input.punch && !player.held.punch) {
     player.punchSteps = PUNCH_STEPS;
-    // From the middle of the player, so an enemy that is already too close is also hit.
-    const fist = { x: player.facing > 0 ? player.x + PLAYER_WIDTH / 2 : player.x - PUNCH_REACH, y: player.y };
-    const width = PLAYER_WIDTH / 2 + PUNCH_REACH;
-    state.enemies = state.enemies.filter((enemy) => !overlap(fist, width, PLAYER_HEIGHT, enemy, ENEMY_SIZE));
+    const fist = fistOf(player);
+    state.enemies = state.enemies.filter((enemy) => !overlap(fist, fist.width, PLAYER_HEIGHT, enemy, ENEMY_SIZE));
   }
 
   if (input.superPower && !player.held.superPower && player.charge >= FULL_CHARGE) {
@@ -267,29 +300,37 @@ function attack(state: GameState, player: Player, input: PlayerInput): void {
   }
 }
 
-/** Barrels fly in an arc. They explode on enemies and ground, and are gone when they fall into a pit. */
+/** The part that a punch hits. It starts at the middle of the player, so an enemy that is already too close is also hit. */
+export function fistOf({ x, y, facing }: Player): Point & { width: number } {
+  return { x: facing > 0 ? x + PLAYER_WIDTH / 2 : x - PUNCH_REACH, y, width: PLAYER_WIDTH / 2 + PUNCH_REACH };
+}
+
+/** Barrels fly in an arc. They explode on enemies, a boss and ground, and are gone when they fall into a pit. */
 function moveBarrels(state: GameState): void {
-  const { level } = state;
+  const { level, boss } = state;
   state.barrels = state.barrels.filter((barrel) => {
     barrel.vy = Math.min(barrel.vy + GRAVITY, MAX_FALL_SPEED);
     barrel.x += barrel.vx;
     barrel.y += barrel.vy;
     const hit =
       hitsSolid(level, barrel.x, barrel.y, BARREL_SIZE, BARREL_SIZE) ||
-      state.enemies.some((enemy) => overlap(barrel, BARREL_SIZE, BARREL_SIZE, enemy, ENEMY_SIZE));
+      state.enemies.some((enemy) => overlap(barrel, BARREL_SIZE, BARREL_SIZE, enemy, ENEMY_SIZE)) ||
+      (isFighting(boss) && overlap(barrel, BARREL_SIZE, BARREL_SIZE, boss, BOSS_WIDTH, BOSS_HEIGHT));
     if (hit) explode(state, barrel.x + BARREL_SIZE / 2, barrel.y + BARREL_SIZE / 2);
     return !hit && !isBelowLevel(level, barrel);
   });
 }
 
-/** Defeats every enemy that the blast reaches, even with only its edge. */
+/** Hits everything that the blast reaches, even with only its edge. */
 function explode(state: GameState, x: number, y: number): void {
   state.explosions.push({ x, y, stepsLeft: EXPLOSION_STEPS });
-  state.enemies = state.enemies.filter((enemy) => {
-    const nearestX = clamp(x, enemy.x, enemy.x + ENEMY_SIZE);
-    const nearestY = clamp(y, enemy.y, enemy.y + ENEMY_SIZE);
-    return Math.hypot(nearestX - x, nearestY - y) > BLAST_RADIUS;
-  });
+  const reaches = (body: Body, width: number, height: number) => {
+    const nearestX = clamp(x, body.x, body.x + width);
+    const nearestY = clamp(y, body.y, body.y + height);
+    return Math.hypot(nearestX - x, nearestY - y) <= BLAST_RADIUS;
+  };
+  state.enemies = state.enemies.filter((enemy) => !reaches(enemy, ENEMY_SIZE, ENEMY_SIZE));
+  if (isFighting(state.boss) && reaches(state.boss, BOSS_WIDTH, BOSS_HEIGHT)) loseHits(state.boss, SUPER_HITS);
 }
 
 function touchEnemies(state: GameState): void {
@@ -299,7 +340,7 @@ function touchEnemies(state: GameState): void {
   const landedOn = new Set<Enemy>();
   for (const player of players.filter((player) => player.vy > 0)) {
     for (const enemy of state.enemies) {
-      if (!touches(player, enemy, ENEMY_SIZE) || hasLowFeet(player, enemy)) continue;
+      if (!touches(player, enemy, ENEMY_SIZE) || hasLowFeet(player, enemy.y + ENEMY_SIZE / 2)) continue;
       landedOn.add(enemy);
       player.vy = -BOUNCE_SPEED;
     }
@@ -309,14 +350,17 @@ function touchEnemies(state: GameState): void {
   // Rising with the feet above its middle, e.g. bouncing off the enemy next to it, does no harm.
   for (const player of players) {
     if (player.safeSteps > 0) player.safeSteps--;
-    else if (state.enemies.some((enemy) => touches(player, enemy, ENEMY_SIZE) && hasLowFeet(player, enemy))) {
+    else if (
+      isHurtByBoss(state, player) ||
+      state.enemies.some((enemy) => touches(player, enemy, ENEMY_SIZE) && hasLowFeet(player, enemy.y + ENEMY_SIZE / 2))
+    ) {
       loseLife(player);
     }
   }
 }
 
-function hasLowFeet(player: Player, enemy: Enemy): boolean {
-  return player.y + PLAYER_HEIGHT >= enemy.y + ENEMY_SIZE / 2;
+export function hasLowFeet(player: Player, middleY: number): boolean {
+  return player.y + PLAYER_HEIGHT >= middleY;
 }
 
 function fallIntoPits(state: GameState): void {
@@ -362,9 +406,16 @@ function loseLife(player: Player): void {
   player.safeSteps = SAFE_STEPS;
 }
 
+/** Up and to this side, off a boss. Straight up, the player would land on him again and again without doing anything. */
+export function bounceOff(player: Player, side: 1 | -1): void {
+  player.vy = -BOUNCE_SPEED;
+  player.vx = side * BOUNCE_OFF_SPEED;
+  player.bounceOff = side;
+}
+
 /** Puts a player back in play, standing still at this place. */
 function comeBack(player: Player, { x, y }: Point): void {
-  Object.assign(player, { x, y, vx: 0, vy: 0, onGround: true, jumping: false });
+  Object.assign(player, { x, y, vx: 0, vy: 0, onGround: true, jumping: false, bounceOff: 0 });
   player.safePlace = { x, y };
   player.safeSteps = SAFE_STEPS;
   player.blocked = NO_INPUT;
@@ -396,6 +447,7 @@ function isFullyOnGround(level: Level, { x, y }: Point): boolean {
 
 /** Centres the camera on the middle of the players who are not out, without showing anything outside the level. */
 function moveCamera(state: GameState): void {
+  if (isFighting(state.boss)) return; // it stays at the arena, and nobody can leave the screen
   const active = state.players.filter((player) => player.lives > 0);
   if (active.length === 0) return; // game over: stay where it happened
   const middle = active.reduce((sum, player) => sum + player.x + PLAYER_WIDTH / 2, 0) / active.length;
@@ -440,9 +492,9 @@ function touches(player: Player, other: Point, size: number): boolean {
   return overlap(player, PLAYER_WIDTH, PLAYER_HEIGHT, other, size);
 }
 
-/** Whether a box at a, and a square of this size at b, share some space. */
-function overlap(a: Point, width: number, height: number, b: Point, size: number): boolean {
-  return a.x < b.x + size && a.x + width > b.x && a.y < b.y + size && a.y + height > b.y;
+/** Whether the boxes at a and at b share some space. Without bHeight, b is a square. */
+export function overlap(a: Point, width: number, height: number, b: Point, bWidth: number, bHeight = bWidth): boolean {
+  return a.x < b.x + bWidth && a.x + width > b.x && a.y < b.y + bHeight && a.y + height > b.y;
 }
 
 function isOnScreen({ cameraX }: GameState, enemy: Enemy): boolean {
@@ -453,8 +505,15 @@ function isBelowLevel(level: Level, body: Body): boolean {
   return body.y > level.height * TILE;
 }
 
+/** The y of the first ground below the top of this tile, or the bottom of the level when there is none. */
+export function findGround(level: Level, { x, y }: Point): number {
+  let ty = Math.floor(y / TILE);
+  while (ty < level.height && !level.solid(Math.floor(x / TILE), ty)) ty++;
+  return ty * TILE;
+}
+
 /** Feet on the bottom of the tile at this point. */
-function standingAt(point: Point, height: number): Body {
+export function standingAt(point: Point, height: number): Body {
   return { x: point.x, y: point.y + TILE - height, vx: 0, vy: 0 };
 }
 
@@ -462,6 +521,6 @@ function approach(value: number, target: number, amount: number): number {
   return value < target ? Math.min(value + amount, target) : Math.max(value - amount, target);
 }
 
-function clamp(value: number, min: number, max: number): number {
+export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }

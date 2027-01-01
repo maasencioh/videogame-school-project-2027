@@ -136,7 +136,7 @@ describe("R3 fruit: bring the partner back", () => {
         assert.equal(g.state.fruits.length, FAR_FRUIT, "one fruit is enough, and it is used up");
         g.expect(near(g.player(out).x, g.player(gatherer).x, TILE) && g.player(out).y === g.player(gatherer).y, "beside the gatherer");
         g.expect(fullyOnGround(g, out), "on solid ground");
-        g.expect(near(g.player(out).safeSteps, SAFE_STEPS, 1), "cannot be hurt for 1.5 seconds");
+        g.expect(near(g.player(out).safeSteps, SAFE_STEPS, 1), "cannot be hurt for 2.5 seconds");
         const { x } = g.player(out);
         g.hold(out, "right", 30).expect(g.player(out).x > x + TILE, "the partner can move again");
       }

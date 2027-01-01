@@ -24,7 +24,7 @@ Open the address it prints (<http://localhost:5173>) in Chrome. To change betwee
 
 A black hole opened over the forest. The turtle boss and the hunter came out and cut down all the trees to steal the fruit.
 Rabbit (player 1) and Gorilla (player 2) get it back. Gather fruit, defeat the mushrooms and flying
-turtles, and get to the flag.
+turtles, and beat the boss at the end of each level: the hunter in level 1, and the turtle boss in level 2.
 
 | | Move | Jump | Gather | Punch | Super power | Pause, go on, play again |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,13 +34,20 @@ turtles, and get to the flag.
 | Right Joy-Con 2, sideways | Stick | Y | A | B | X | + |
 | Pro Controller 2 | Left stick or ◀ ▶ | Y | A | B | X | + or − |
 
-- Each player has 5 lives. An enemy or a pit costs 1. After that, enemies cannot hurt you for 1.5 seconds.
+- Each player has 5 lives. An enemy or a pit costs 1. After that, enemies cannot hurt you for 2.5 seconds.
 - Hold gather and touch a fruit to use it. It brings back a partner who is out. Otherwise it gives you 1 life, and with all
   5 lives it charges your super power.
 - The golden fruits marked ×2 count as 2 fruits. They hang over pits: hold gather while you jump across.
 - 5 fruits fill the charge. Rabbit then hits every enemy on the screen, and Gorilla throws a barrel that explodes.
 - Mushrooms walk and turtles fly. Punch them or jump on them to defeat them.
-- The level is won when every player who is not out is at the flag. When everybody is out, the level starts again.
+- A boss fight starts when the last screen of the level is in view. Nobody can leave that screen until the boss is beaten.
+  A sign above the boss warns before each attack. Only his attacks hurt, touching him does not.
+- The hunter needs 10 hits and the turtle boss 15. A punch or a jump on his head is 1 hit, a super power is 3.
+  A jump on his head throws you off to the side.
+- The hunter jumps to the red mark on the ground. Walk away from it, and punch him while his axe is stuck.
+- The turtle boss throws ink. A monster grows out of the puddle. Nothing defeats it, but it goes away after 5 seconds.
+- New fruit appears during a boss fight, so you can bring your partner back.
+- After level 1, level 2 starts by itself. When everybody is out, the same level starts again.
 - The start screen changes the language: French (the default), English or Spanish. All texts are in
   `src/adapters/browser/texts.ts`.
 - Hold jump to jump higher.
@@ -64,7 +71,8 @@ Nintendo does not document how these controllers work, so a controller update co
 
 ## Draw a level
 
-Levels are text. Change `src/levels/level1.ts` and save:
+Levels are text. Change `src/levels/level1.ts` or `level2.ts` and save. To start at level 2 while you try things out, open
+<http://localhost:5173/?level=2> (only with `npm run dev`).
 
 | Character | Meaning |
 | --- | --- |
@@ -74,11 +82,11 @@ Levels are text. Change `src/levels/level1.ts` and save:
 | `e` | mushroom, walks on the ground |
 | `t` | turtle, flies around this place |
 | `P` | start (exactly one) |
-| `F` | flag (exactly one) |
+| `F`, `H` or `T` | the end: a flag, the hunter or the turtle boss (exactly one of them) |
 | `.` or space | empty |
 
 A jump goes 3 tiles up and 4 tiles across. The screen shows 20 tiles across and the full height of the level, so
-keep levels about 11 rows high.
+keep levels about 11 rows high. A boss fights on the last 20 tiles: keep them flat, without pits or other enemies.
 
 ## How the code is split
 
@@ -87,7 +95,7 @@ writes its own adapters, the code that connects a port to the real thing.
 
 | Where | What |
 | --- | --- |
-| `src/core/` | The rules: level, movement, lives, fruit, powers, enemies, pause. No browser code. |
+| `src/core/` | The rules: level, movement, lives, fruit, powers, enemies, bosses, pause. No browser code. |
 | `src/core/ports.ts` | The ports: `InputSource` (which buttons are down) and `Renderer` (draw this). |
 | `src/adapters/browser/` | The browser adapters: keyboard, Switch 2 controllers, canvas, texts. |
 | `src/main.ts` | Puts the pieces together. |

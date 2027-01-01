@@ -78,7 +78,7 @@ describe("R2 lives", () => {
   });
 });
 
-describe("R9 safe time", () => {
+describe("R9 B9 safe time", () => {
   /** Steps between now and the next lost life, while a mushroom keeps touching the player. */
   const stepsUntilHurt = (g: Play, i: PlayerIndex) => {
     const before = g.player(i).lives;
@@ -92,11 +92,11 @@ describe("R9 safe time", () => {
     return steps;
   };
   const expectFullSafety = (steps: number) =>
-    // "For 90 steps after": the 90 steps that follow are safe. Hurt in the 90th or in the 91st step are both 1.5 seconds.
+    // "For 150 steps after": the 150 steps that follow are safe. Hurt in the 150th or in the 151st step are both 2.5 seconds.
     assert.ok(steps === SAFE_STEPS || steps === SAFE_STEPS + 1, `hurt again after ${steps} steps`);
 
-  it("GIVEN a mushroom that never lets go WHEN a life was lost THEN the next one is lost 1.5 seconds later, and not one step earlier", () => {
-    assert.equal(SAFE_STEPS, 90);
+  it("GIVEN a mushroom that never lets go WHEN a life was lost THEN the next one is lost 2.5 seconds later, and not one step earlier", () => {
+    assert.equal(SAFE_STEPS, 150);
     for (const i of [0, 1] as const) {
       const g = arena(2);
       assert.equal(stepsUntilHurt(g, i), 1, "without safety it hurts at once");
@@ -108,7 +108,7 @@ describe("R9 safe time", () => {
     }
   });
 
-  it("GIVEN a player who just fell in a pit WHEN a mushroom touches them THEN they are safe for 1.5 seconds", () => {
+  it("GIVEN a player who just fell in a pit WHEN a mushroom touches them THEN they are safe for 2.5 seconds", () => {
     const g = play("P......F\n##....##\n........").settle();
     g.press(0, "right").until("the player falls", () => g.player(0).lives === 4).release(0, "right");
     const fell = stepsUntilHurt(g, 0);
@@ -116,7 +116,7 @@ describe("R9 safe time", () => {
     assert.equal(g.player(0).lives, 3);
   });
 
-  it("GIVEN a player who just came back with fruit WHEN a mushroom touches them THEN they are safe for 1.5 seconds, and then out again", () => {
+  it("GIVEN a player who just came back with fruit WHEN a mushroom touches them THEN they are safe for 2.5 seconds, and then out again", () => {
     const g = arena(2).set(1, { lives: 0 });
     putFruit(g);
     g.hold(0, "gather", 1).set(0, { x: g.player(0).x - 5 * TILE });
