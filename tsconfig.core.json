@@ -1,0 +1,9 @@
+{
+  // The core must work on any platform: no DOM types, no ambient types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src/core"]
+}

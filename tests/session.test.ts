@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { parseLevel } from "../src/core/level.ts";
+import { NO_INPUT } from "../src/core/ports.ts";
+import type { PlayerCount } from "../src/core/ports.ts";
+import { STEP_MS, createSession } from "../src/core/session.ts";
+import { ScriptedInput, TextRenderer, play } from "./harness.ts";
+
+const LEVEL = "..........\n..........\nP.o.......\n##########\n.........F";
+const WINNABLE = "..........\nP.o.F.....\n##########";
+
+function setup(playerCount: PlayerCount = 1, sources = 1, text = LEVEL) {
+  const inputs = Array.from({ length: sources }, () => new ScriptedInput());
+  const renderer = new TextRenderer();
+  const session = createSession({ level: parseLevel(text), playerCount, inputs, renderer });
+  return { session, inputs, renderer, input: inputs[0]! };
+}
+
+const win = (players: PlayerCount = 1) => {
+  const g = play(WINNABLE, players).settle().press(0, "right");
+  if (players === 2) g.press(1, "right");
+  return g.until("the level is won", () => g.state.status === "won", 600);
+};
+
+describe("Session: time", () => {
+  it("GIVEN 60 steps are one second WHEN less than a step passes THEN it is saved for the next time", () => {
+    const { session } = setup();
+    assert.ok(Math.abs(STEP_MS - 16.6667) < 0.001);
+    session.advance(10);
+    assert.equal(session.state.tick, 0);
+    session.advance(10);
+    assert.equal(session.state.tick, 1);
+    session.advance(1000 / 30);
+    assert.equal(session.state.tick, 3);
+  });
+
+  it("GIVEN any elapsed time WHEN advancing THEN it draws once and polls every source once per step", () => {
+    const { session, inputs, renderer } = setup(2, 2);
+    session.advance(1);
+    assert.deepEqual([renderer.calls, inputs[0]!.polls, inputs[1]!.polls], [1, 0, 0]);
+    session.advance(STEP_MS * 4 + 1);
+    assert.equal(session.state.tick, 4);
+    assert.deepEqual([renderer.calls, inputs[0]!.polls, inputs[1]!.polls], [2, 4, 4]);
+  });
+
+  it("GIVEN a tab that was hidden for an hour WHEN it is back THEN at most a quarter of a second is played", () => {
+    const { session } = setup();
+    session.advance(3_600_000);
+    assert.ok(session.state.tick >= 14 && session.state.tick <= 15, `${session.state.tick} steps`);
+    session.advance(0);
+    session.advance(0);
+    assert.ok(session.state.tick <= 15, "the rest of the hour is forgotten");
+  });
+
+  it("GIVEN a monitor with another refresh rate WHEN a second passes THEN the game runs at the same speed", () => {
+    for (const hz of [30, 60, 75, 120, 144]) {
+      const { session } = setup();
+      for (let i = 0; i < hz * 2; i++) session.advance(1000 / hz);
+      assert.ok(Math.abs(session.state.tick - 120) <= 1, `${hz} Hz gives ${session.state.tick} steps in two seconds`);
+    }
+  });
+});
+
+describe("R8 and R9 all inputs together", () => {
+  it("GIVEN two input sources WHEN each holds another button THEN the player gets both", () => {
+    const { session, inputs } = setup(1, 2);
+    session.advance(STEP_MS);
+    const y = session.state.players[0]!.y;
+    inputs[0]!.held[0].add("right");
+    inputs[1]!.held[0].add("jump");
+    for (let i = 0; i < 5; i++) session.advance(STEP_MS);
+    const p = session.state.players[0]!;
+    assert.ok(p.vx > 0 && p.y < y, "the player should go right and up at once");
+  });
+
+  it("GIVEN two sources hold the same button WHEN one lets go THEN it is still held", () => {
+    const { session, inputs } = setup(1, 2);
+    for (const input of inputs) input.held[0].add("right");
+    for (let i = 0; i < 10; i++) session.advance(STEP_MS);
+    inputs[0]!.held[0].clear();
+    const x = session.state.players[0]!.x;
+    for (let i = 0; i < 10; i++) session.advance(STEP_MS);
+    assert.ok(session.state.players[0]!.x > x + 5);
+  });
+
+  it("GIVEN co-op WHEN a source reports player 2 THEN only player 2 moves", () => {
+    const { session, inputs } = setup(2, 2);
+    const x = session.state.players[0]!.x;
+    inputs[1]!.held[1].add("right");
+    for (let i = 0; i < 30; i++) session.advance(STEP_MS);
+    assert.equal(session.state.players[0]!.x, x);
+    assert.ok(session.state.players[1]!.x > x + 16);
+  });
+});
+
+describe("R8 start button: pause", () => {
+  it("GIVEN a running game WHEN start is pressed THEN it pauses, tells the renderer, and start resumes it", () => {
+    const g = play(LEVEL).settle();
+    g.tap(0, "start");
+    assert.equal(g.session.paused, true);
+    assert.equal(g.renderer.lastPaused, true);
+    const { tick } = g.state;
+    const x = g.player(0).x;
+    g.hold(0, ["right", "jump"], 30);
+    assert.equal(g.state.tick, tick);
+    assert.equal(g.player(0).x, x);
+    g.tap(0, "start");
+    assert.equal(g.session.paused, false);
+    assert.equal(g.renderer.lastPaused, false);
+    g.wait(5);
+    assert.ok(g.state.tick > tick);
+  });
+
+  it("GIVEN start stays held WHEN time passes THEN it pauses only once", () => {
+    const g = play(LEVEL).press(0, "start").wait(1);
+    assert.equal(g.session.paused, true);
+    g.wait(61, () => assert.equal(g.session.paused, true));
+  });
+
+  it("GIVEN co-op WHEN player 2 presses start THEN it pauses too", () => {
+    assert.equal(play(LEVEL, 2).tap(1, "start").session.paused, true);
+  });
+
+  it("GIVEN one player holds start WHEN the other presses start THEN that is not lost", () => {
+    const g = play(LEVEL, 2).press(0, "start").wait(1);
+    assert.equal(g.session.paused, true);
+    g.release(0, "start").wait(1).press(1, "start").wait(1);
+    assert.equal(g.session.paused, false);
+  });
+
+  it("GIVEN pause() from outside WHEN called twice THEN the game is paused, and start resumes", () => {
+    const g = play(LEVEL).wait(3);
+    g.session.pause();
+    g.session.pause();
+    assert.equal(g.session.paused, true);
+    const { tick } = g.state;
+    g.wait(10);
+    assert.equal(g.state.tick, tick);
+    assert.equal(g.tap(0, "start").session.paused, false);
+  });
+
+  it("GIVEN a pause of a minute WHEN resumed THEN the missed time is not played", () => {
+    const g = play(LEVEL).tap(0, "start");
+    const { tick } = g.state;
+    g.wait(3600);
+    g.press(0, "start").wait(1);
+    assert.ok(g.state.tick - tick <= 1, "the pause was played back");
+  });
+});
+
+describe("R8 start button: play again", () => {
+  for (const players of [1, 2] as const) {
+    it(`GIVEN ${players} player(s) won WHEN start is pressed THEN a fresh game begins`, () => {
+      const g = win(players);
+      assert.equal(g.state.score, 1);
+      g.release(0, "right").release(1, "right").wait(10);
+      assert.equal(g.state.status, "won");
+      g.press(0, "start").wait(1);
+      assert.equal(g.state.status, "playing");
+      assert.equal(g.session.paused, false);
+      assert.equal(g.state.score, 0);
+      assert.equal(g.state.coins.length, 1, "the coin is back");
+      assert.ok(g.state.tick <= 1);
+      assert.equal(g.state.players.length, players);
+      for (const p of g.state.players) assert.ok(!p.finished && p.x < 32, "back at the start");
+      const again = g.release(0, "start").wait(1).press(0, "right").press(players === 2 ? 1 : 0, "right");
+      again.until("the second game is won too", () => again.state.status === "won", 600);
+    });
+  }
+
+  it("GIVEN start is held since before the win WHEN the level is won THEN it does not restart by itself", () => {
+    const g = play(WINNABLE).settle().press(0, "start").wait(1).release(0, "start").wait(1);
+    g.press(0, "start").press(0, "right");
+    g.until("the level is won", () => g.state.status === "won", 600);
+    g.wait(30, () => assert.equal(g.state.status, "won"));
+  });
+
+  it("R10 GIVEN a controller dropped after the win WHEN start is pressed THEN a fresh running game begins", () => {
+    const g = win().release(0, "right");
+    g.session.pause();
+    g.wait(5).tap(0, "start");
+    assert.equal(g.state.status, "playing");
+    assert.equal(g.session.paused, false);
+  });
+});
+
+describe("R11 replaceable ports", () => {
+  it("GIVEN a text renderer WHEN the game runs THEN each frame can be read", () => {
+    const g = play("o.e.\nP..F\n####").wait(1);
+    const lines = g.renderer.lastFrame.split("\n");
+    assert.match(lines[0]!, /tick 1 {2}score 0 {2}playing/);
+    assert.equal(lines[1], "----");
+    assert.equal(lines[2]![0], "o");
+    assert.equal(lines[3], "1..F");
+    assert.equal(lines[4], "####");
+  });
+
+  it("GIVEN a failed check WHEN the harness reports it THEN the message shows the frame", () => {
+    const g = play("P..F\n####").wait(1);
+    assert.throws(() => g.expect(false, "the player should fly"), /the player should fly\ntick 1[\s\S]*1\.\.F\n####/);
+    assert.throws(() => g.until("pigs fly", () => false, 5), /after 5 steps, still waiting until pigs fly\ntick 6/);
+  });
+
+  it("GIVEN NO_INPUT WHEN somebody tries to change it THEN it stays all released", () => {
+    assert.deepEqual({ ...NO_INPUT }, { left: false, right: false, jump: false, run: false, start: false });
+    assert.ok(Object.isFrozen(NO_INPUT));
+  });
+});
