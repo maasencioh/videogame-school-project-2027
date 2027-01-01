@@ -64,11 +64,11 @@ describe("R11 portable core", () => {
     }
   });
 
-  it("GIVEN the input adapters WHEN their imports are read THEN they use core and the texts only, never another adapter's players or the page", () => {
+  it("GIVEN the input adapters WHEN their imports are read THEN they use core, the texts and the figures only, never another adapter's players or the page", () => {
     const adapters = join(root, "src", "adapters", "browser");
     for (const f of readdirSync(adapters)) {
       for (const name of imports(readFileSync(join(adapters, f), "utf8"))) {
-        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/(switch2Protocol|texts)\.ts$)/, `${f} imports ${name}`);
+        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/(switch2Protocol|texts|figures)\.ts$)/, `${f} imports ${name}`);
       }
     }
   });

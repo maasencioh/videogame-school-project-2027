@@ -5,7 +5,7 @@
 // It plugs a scripted InputSource and a text Renderer into the real session, so it also shows that the
 // keyboard, the controllers and the canvas can all be swapped for something else.
 import assert from "node:assert/strict";
-import { AXE_REACH, BARREL_SIZE, BOSS_HEIGHT, BOSS_PUNCH_REACH, BOSS_WIDTH, ENEMY_SIZE, INK_SIZE, PLAYER_HEIGHT, PLAYER_WIDTH, PUNCH_REACH, VIEW_WIDTH } from "../src/core/game.ts";
+import { AXE_REACH, BARREL_SIZE, BOSS_SIZE, ENEMY_SIZE, INK_SIZE, PLAYER_HEIGHT, PLAYER_WIDTH, PUNCH_REACH, VIEW_WIDTH } from "../src/core/game.ts";
 import type { Boss, GameState, Player } from "../src/core/game.ts";
 import { TILE, parseLevel } from "../src/core/level.ts";
 import type { Level, Point } from "../src/core/level.ts";
@@ -37,7 +37,7 @@ export function drawFrame(state: GameState, paused = false): string {
   const tile = { w: TILE, h: TILE };
   if (level.flag) put(level.flag.x, level.flag.y, tile, "F");
   const { boss, ink } = state;
-  if (boss) put(boss.x, boss.y, { w: BOSS_WIDTH, h: BOSS_HEIGHT }, boss.kind === "hunter" ? "H" : "T");
+  if (boss) put(boss.x, boss.y, { w: BOSS_SIZE[boss.kind].width, h: BOSS_SIZE[boss.kind].height }, boss.kind === "hunter" ? "H" : "T");
   if (ink) put(ink.x, ink.y, { w: INK_SIZE, h: INK_SIZE }, { flying: "i", puddle: "~", monster: "M" }[ink.state]);
   for (const fruit of state.fruits) put(fruit.x, fruit.y, tile, fruit.special ? "*" : "o");
   for (const enemy of state.enemies) put(enemy.x, enemy.y, { w: ENEMY_SIZE, h: ENEMY_SIZE }, enemy.kind === "flyingTurtle" ? "t" : "e");
@@ -199,6 +199,12 @@ export function bossOf(g: Play): Boss {
   return boss;
 }
 
+/** How big his hit area is. */
+export const sizeOf = (boss: Boss) => BOSS_SIZE[boss.kind];
+
+/** L3: how far the punch of every boss goes, from his middle. */
+export const BOSS_PUNCH_FROM_MIDDLE = 40;
+
 export const fighting = (boss: Boss | undefined): boss is Boss => !!boss && boss.state !== "waiting" && boss.state !== "defeated";
 
 /** True when a box of this size overlaps a solid tile. A player when no size is given. */
@@ -278,7 +284,7 @@ export function fight(kind: Boss["kind"], playerCount: PlayerCount = 1): Play {
 /** Put a player beside the boss, looking at him, `gap` px away. */
 export function besideBoss(g: Play, i: PlayerIndex, side: 1 | -1 = -1, gap = 4): Play {
   const { x } = bossOf(g);
-  return putPlayer(g, i, side === 1 ? x + BOSS_WIDTH + gap : x - gap - PLAYER_WIDTH).set(i, { facing: side === 1 ? -1 : 1 });
+  return putPlayer(g, i, side === 1 ? x + sizeOf(bossOf(g)).width + gap : x - gap - PLAYER_WIDTH).set(i, { facing: side === 1 ? -1 : 1 });
 }
 
 /** One punch that counts, whatever happened before. */
@@ -295,7 +301,8 @@ export function dropOn(g: Play, i: PlayerIndex, thing: Point, width: number): Pl
 /** What a careful player does in a fight: run from the mark, the punch and the ink, fetch fruit when it is needed, and punch in between. */
 function fightButtons(state: GameState, p: Player, boss: Boss): Button[] {
   const me = centre(p.x);
-  const him = boss.x + BOSS_WIDTH / 2;
+  const { width } = sizeOf(boss);
+  const him = boss.x + width / 2;
   const middle = state.cameraX + VIEW_WIDTH / 2;
   /** Away from this place, or past it when the edge of the screen is too near. */
   const awayFrom = (x: number, distance: number): Button[] => {
@@ -308,8 +315,8 @@ function fightButtons(state: GameState, p: Player, boss: Boss): Button[] {
   const inkCentre = ink ? ink.x + INK_SIZE / 2 : 0;
   const inkReach = INK_SIZE / 2 + PLAYER_WIDTH;
   if (ink && Math.abs(me - inkCentre) < inkReach) return awayFrom(inkCentre, inkReach);
-  if (boss.state === "jumping" && boss.landingX !== undefined && Math.abs(me - boss.landingX) < AXE_REACH + BOSS_WIDTH) return awayFrom(boss.landingX, AXE_REACH + BOSS_WIDTH);
-  const danger = BOSS_WIDTH / 2 + BOSS_PUNCH_REACH + PLAYER_WIDTH;
+  if (boss.state === "jumping" && boss.landingX !== undefined && Math.abs(me - boss.landingX) < AXE_REACH + width) return awayFrom(boss.landingX, AXE_REACH + width);
+  const danger = BOSS_PUNCH_FROM_MIDDLE + PLAYER_WIDTH;
   if ((boss.state === "punchWarning" || boss.state === "punching") && Math.abs(me - him) < danger) return awayFrom(him, danger);
   const walkTo = (x: number): Button[] => {
     const inkInTheWay = ink && (inkCentre - me) * (x - me) > 0 && Math.abs(inkCentre - me) < inkReach + TILE / 2 && Math.abs(x - me) > Math.abs(inkCentre - me);
@@ -317,7 +324,7 @@ function fightButtons(state: GameState, p: Player, boss: Boss): Button[] {
   };
   const fruit = state.fruits.find((f) => f.x >= state.cameraX && f.y + TILE > p.y);
   if (fruit && (p.lives <= 3 || state.players.some((other) => other.lives === 0))) return walkTo(fruit.x + TILE / 2);
-  const gap = Math.abs(me - him) - (BOSS_WIDTH + PLAYER_WIDTH) / 2;
+  const gap = Math.abs(me - him) - (width + PLAYER_WIDTH) / 2;
   if (gap > PUNCH_REACH - 6) return walkTo(him);
   if ((him - me) * p.facing < 0) return walkTo(him);
   return boss.safeSteps === 0 ? ["gather", "punch"] : ["gather"];

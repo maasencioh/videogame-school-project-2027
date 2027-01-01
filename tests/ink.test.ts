@@ -1,15 +1,15 @@
 // B4: the ink of the turtle boss, and the monster that grows out of it.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BARREL_SIZE, BOSS_WIDTH, INK_MONSTER_STEPS, INK_SIZE, PLAYER_WIDTH } from "../src/core/game.ts";
+import { BARREL_SIZE, INK_MONSTER_STEPS, INK_SIZE, PLAYER_WIDTH } from "../src/core/game.ts";
 import type { Ink } from "../src/core/game.ts";
-import { ARENA, bossOf, centre, dropOn, fight, near, punchBoss, putPlayer } from "./harness.ts";
+import { ARENA, bossOf, centre, dropOn, fight, near, punchBoss, putPlayer, sizeOf } from "./harness.ts";
 import type { Play } from "./harness.ts";
 
 const X = ARENA.left + 60;
 const inkCentre = (ink: Ink) => ink.x + INK_SIZE / 2;
 /** The turtle boss stays at the other end of the arena, too far to punch. */
-const keepAway = (g: Play) => void (bossOf(g).x = ARENA.right - BOSS_WIDTH);
+const keepAway = (g: Play) => void (bossOf(g).x = ARENA.right - sizeOf(bossOf(g)).width);
 
 /** The ink has just left the boss, towards a player who stands at X. */
 function thrown(): Play {
@@ -33,6 +33,24 @@ function withMonster(players: 1 | 2 = 1): Play & { ink: Ink } {
 }
 
 describe("B4 the ink", () => {
+  it("L3 GIVEN a player on either side WHEN the turtle boss throws THEN the ink starts above his hit area and in front of him, at his raised hand", () => {
+    for (const side of [-1, 1] as const) {
+      const g = fight("turtleBoss");
+      const stay = () => {
+        putPlayer(g, 0, ARENA.middle + side * 100).set(0, { safeSteps: 2 });
+        bossOf(g).x = ARENA.middle - sizeOf(bossOf(g)).width / 2;
+      };
+      stay();
+      g.until("the ink flies", () => !!g.state.ink, 1800, stay);
+      const ink = g.state.ink!;
+      const inFront = (inkCentre(ink) - ARENA.middle) * side;
+      assert.equal(bossOf(g).facing, side);
+      assert.ok(inFront > 4 && inFront < 30, `${inFront}px in front of his middle`);
+      const above = bossOf(g).y - (ink.y + INK_SIZE / 2);
+      assert.ok(above > 0 && above < 25, `${above}px above his hit area`);
+    }
+  });
+
   it("GIVEN a player who stands still WHEN the turtle boss throws THEN the ink flies in an arc to them, is a puddle for at least 30 steps, and only the monster hurts", () => {
     const g = thrown();
     const seen: Record<Ink["state"], number> = { flying: 0, puddle: 0, monster: 0 };

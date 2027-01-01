@@ -7,8 +7,7 @@ import {
   loseHits,
   moveBoss,
   startOrEndFight,
-  BOSS_HEIGHT,
-  BOSS_WIDTH,
+  BOSS_SIZE,
   SUPER_HITS,
   type Boss,
   type Ink,
@@ -315,7 +314,8 @@ function moveBarrels(state: GameState): void {
     const hit =
       hitsSolid(level, barrel.x, barrel.y, BARREL_SIZE, BARREL_SIZE) ||
       state.enemies.some((enemy) => overlap(barrel, BARREL_SIZE, BARREL_SIZE, enemy, ENEMY_SIZE)) ||
-      (isFighting(boss) && overlap(barrel, BARREL_SIZE, BARREL_SIZE, boss, BOSS_WIDTH, BOSS_HEIGHT));
+      (isFighting(boss) &&
+        overlap(barrel, BARREL_SIZE, BARREL_SIZE, boss, BOSS_SIZE[boss.kind].width, BOSS_SIZE[boss.kind].height));
     if (hit) explode(state, barrel.x + BARREL_SIZE / 2, barrel.y + BARREL_SIZE / 2);
     return !hit && !isBelowLevel(level, barrel);
   });
@@ -330,7 +330,8 @@ function explode(state: GameState, x: number, y: number): void {
     return Math.hypot(nearestX - x, nearestY - y) <= BLAST_RADIUS;
   };
   state.enemies = state.enemies.filter((enemy) => !reaches(enemy, ENEMY_SIZE, ENEMY_SIZE));
-  if (isFighting(state.boss) && reaches(state.boss, BOSS_WIDTH, BOSS_HEIGHT)) loseHits(state.boss, SUPER_HITS);
+  const { boss } = state;
+  if (isFighting(boss) && reaches(boss, BOSS_SIZE[boss.kind].width, BOSS_SIZE[boss.kind].height)) loseHits(boss, SUPER_HITS);
 }
 
 function touchEnemies(state: GameState): void {

@@ -2,7 +2,7 @@
 
 ## Story
 
-Bugs Bunny and Donkey Kong (DK) were each at home in the forest when a black hole appeared in the sky. Out came Bowser Jr. in his vessel, with Elmer Fudd hanging from it. Their plan was to steal all the fruit of the forest, so they cut down all the trees. Bugs and DK team up to get the fruit back.
+Bugs Bunny and Donkey Kong (DK) were each at home in the forest when a black hole appeared in the sky. Out came Bowser Jr. in his vessel, with Elmer Fudd hanging from it. Their plan was to steal all the fruit of the forest, so they cut down all the trees. Bugs and DK team up to get the fruit back. Behind it all is Bowser Jr.'s grandfather, a very old dragon who wants all the fruit for himself.
 
 ## Overview
 
@@ -13,8 +13,9 @@ Bugs Bunny and Donkey Kong (DK) were each at home in the forest when a black hol
 | View | From the side, with jumps |
 | Players | 2, fully cooperative, playing at the same time. One player can also play alone, as Bugs Bunny |
 | Setting | A deforested forest |
-| Goal | Gather fruit and defeat both bosses |
-| Levels | 2, one per boss |
+| Goal | Gather fruit and defeat the three bosses |
+| Levels | 3, one per boss |
+| Look | Fierce like cartoon villains, not cute. No blood, nothing too scary for a 7-year-old |
 
 ## Controls
 
@@ -90,7 +91,8 @@ Level 1 has 22 fruits, and 3 of them are special. With 30 the game was too easy,
 | Champignons | Walk on the ground in the levels | Hurt on contact | None | 1 |
 | Flying turtles | Fly in the levels, only a few of them | Hurt on contact | None | 1 |
 | Elmer Fudd | Boss of level 1 | Punch | Hit with his axe | 10 |
-| Bowser Jr. | Final boss, level 2 | Punch | Ink that becomes an ink monster | 15 |
+| Bowser Jr. | Boss of level 2 | Punch | Ink that becomes an ink monster | 15 |
+| The old dragon | Final boss, level 3 | Swipe with the back arm | Burns the ground in front of him | 20 |
 
 - Champignons and flying turtles are defeated with normal powers or super powers, or by jumping on them.
 - Bosses show a warning before each attack. Only their attacks hurt: touching a boss does not.
@@ -107,6 +109,9 @@ Level 1 has 22 fruits, and 3 of them are special. With 30 the game was too easy,
 - **Hunter's super attack:** he raises his axe and jumps slowly towards a player. A mark on the ground shows where he lands. Then the axe comes down. Players who are still there lose a life. After that his axe is stuck for a moment: the best time to punch him.
 - **Turtle boss's super attack:** he throws ink towards a player. It makes a puddle, and the ink monster grows out of it.
 - Everybody punches with the back arm: it crosses in front of the body, and the front arm stays at rest.
+
+- **Old dragon's super attack:** he breathes in and his shell glows, then he burns the ground in front of him. Small flames stay on the ground for 3 seconds and hurt on contact. Players escape by jumping onto a platform or running behind him. After that he catches his breath: the best time to hit him.
+- His fire does not burn fruit, because fruit is the only way to bring back a partner who is out.
 
 ### Ink monster
 
@@ -126,7 +131,10 @@ Each level has two parts:
 | Level | Boss | After winning |
 |---|---|---|
 | 1 | Elmer Fudd | Level 2 starts |
-| 2 | Bowser Jr. | The game is won |
+| 2 | Bowser Jr. | Level 3 starts |
+| 3 | The old dragon | The game is won |
+
+Level 3 is the burnt forest at night, a bit harder than level 2, with 22 fruits, 3 of them special.
 
 ## Screen
 
@@ -147,7 +155,7 @@ Pausing the game shows a menu. It works with the stick and buttons of a controll
 |---|---|
 | Continue | Goes on with the game |
 | Restart the level | Starts the current level again |
-| Level 1, Level 2 | Starts that level. Level 2 can be chosen from the beginning |
+| Level 1, Level 2, Level 3 | Starts that level. All levels can be chosen from the beginning |
 | Back to the start screen | Lets the players change between 1 and 2 players |
 
 - Stick up or down chooses an option. A, + or − confirms it. On the keyboard: W and S, or the up and down arrows, and Enter, F or `,`.
@@ -163,6 +171,8 @@ The screen of the computer does not go to sleep while somebody is playing, also 
 1. Characters, lives, fruit, powers, champignons, flying turtles, and the exploration part of level 1. It ends at a flag for now.
 2. Both bosses, the ink monster and level 2.
 3. The pause menu.
+4. The fierce new look: both heroes with two arms and a scarf, and Bowser Jr. with blue hair in a flying vessel with a skull and flames.
+5. Level 3 with the old dragon.
 
 ## Not included
 
@@ -192,7 +202,9 @@ Sound, animated story scenes, saving progress, and online play.
 ### Bosses
 
 - **Given** Elmer Fudd has taken 9 hits, **when** either player hits him, **then** he is defeated and level 2 starts.
-- **Given** Bowser Jr. has taken 14 hits, **when** either player hits him, **then** he is defeated and the game is won.
+- **Given** Bowser Jr. has taken 14 hits, **when** either player hits him, **then** he is defeated and level 3 starts.
+- **Given** the old dragon has taken 19 hits, **when** either player hits him, **then** he is defeated and the game is won.
+- **Given** a fruit is on the ground, **when** the old dragon burns the ground, **then** the fruit stays.
 - **Given** the ink monster is on screen, **when** a player hits it, **then** it is not defeated.
 - **Given** the ink monster appeared 5 seconds ago, **when** the time runs out, **then** it disappears.
 
@@ -209,3 +221,4 @@ This repository is public, so the game only uses our own simple shapes drawn in 
 | Koopas (now only as the flying ones) | Flying turtles |
 | Elmer Fudd | Hunter |
 | Bowser Jr. | Turtle boss |
+| His grandfather | The old dragon |

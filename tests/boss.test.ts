@@ -6,19 +6,18 @@ import {
   BARREL_SIZE,
   BLAST_RADIUS,
   BOSS_FRUIT_STEPS,
-  BOSS_HEIGHT,
   BOSS_HITS,
-  BOSS_PUNCH_REACH,
   BOSS_SAFE_STEPS,
-  BOSS_WIDTH,
+  BOSS_SIZE,
   PLAYER_HEIGHT,
   PLAYER_WIDTH,
+  PUNCH_REACH,
   SUPER_HITS,
   VIEW_WIDTH,
 } from "../src/core/game.ts";
 import type { Boss } from "../src/core/game.ts";
 import { TILE } from "../src/core/level.ts";
-import { ARENA, besideBoss, bossLevel, bossOf, centre, dropOn, fight, fighting, flat, insideSolid, near, play, punchBoss, putMushroom, putPlayer } from "./harness.ts";
+import { ARENA, BOSS_PUNCH_FROM_MIDDLE, besideBoss, bossLevel, bossOf, centre, dropOn, fight, fighting, flat, insideSolid, near, play, punchBoss, putMushroom, putPlayer, sizeOf } from "./harness.ts";
 import type { Button, Play, PlayerIndex } from "./harness.ts";
 
 const KINDS = ["hunter", "turtleBoss"] as const;
@@ -26,7 +25,7 @@ const WARNING = 40;
 const copy = (boss: Boss) => JSON.stringify(boss);
 /** Nothing hurts this player for the next step. */
 const protect = (g: Play) => g.state.players.forEach((p) => p.lives > 0 && (p.safeSteps = 2));
-const bossCentre = (g: Play) => bossOf(g).x + BOSS_WIDTH / 2;
+const bossCentre = (g: Play) => bossOf(g).x + sizeOf(bossOf(g)).width / 2;
 /** A barrel that is about to hit the top of the boss. */
 const barrelOnBoss = (g: Play) => g.state.barrels.push({ x: bossCentre(g) - BARREL_SIZE / 2, y: bossOf(g).y - BARREL_SIZE - 1, vx: 0, vy: 3 });
 
@@ -36,7 +35,7 @@ describe("B1 the start of the fight", () => {
       const g = play(bossLevel(kind)).settle();
       const waiting = copy(bossOf(g));
       assert.deepEqual([bossOf(g).kind, bossOf(g).state, bossOf(g).hitsLeft], [kind, "waiting", BOSS_HITS[kind]]);
-      assert.equal(bossOf(g).y + BOSS_HEIGHT, ARENA.ground, "he stands on the ground");
+      assert.equal(bossOf(g).y + sizeOf(bossOf(g)).height, ARENA.ground, "he stands on the ground");
       g.press(0, "right").until("the camera is at the end", () => g.state.cameraX >= ARENA.left, 1200, () => {
         if (g.state.cameraX < ARENA.left) assert.equal(copy(bossOf(g)), waiting);
       });
@@ -54,7 +53,7 @@ describe("B1 the start of the fight", () => {
     };
     const tries: Record<string, (g: Play) => void> = {
       punch: (g) => g.tap(1, "punch"),
-      landing: (g) => dropOn(g, 1, bossOf(g), BOSS_WIDTH).wait(5),
+      landing: (g) => dropOn(g, 1, bossOf(g), sizeOf(bossOf(g)).width).wait(5),
       frenzy: (g) => g.set(0, { charge: 5 }).tap(0, "superPower"),
       barrel: (g) => {
         barrelOnBoss(g);
@@ -84,6 +83,119 @@ describe("B1 the start of the fight", () => {
   });
 });
 
+describe("L3 how big a boss is, and what that changes", () => {
+  it("GIVEN the sizes of the bosses WHEN read THEN the hunter is as before, and the turtle boss fits his vessel", () => {
+    assert.deepEqual(BOSS_SIZE, { hunter: { width: 24, height: 28 }, turtleBoss: { width: 34, height: 44 } });
+  });
+
+  /** A fight against the turtle boss with a platform of 4 tiles in this row: 2 has 1 tile of air below it, 1 has 2 tiles. His box of 44 px is higher than both. */
+  const withPlatform = (row: 1 | 2) => {
+    const rows = bossLevel("turtleBoss").split("\n");
+    const g = play(rows.map((text, y) => (y === row ? text.slice(0, 28) + "####" + text.slice(32) : text)).join("\n")).settle();
+    g.state.cameraX = ARENA.left;
+    return putPlayer(g, 0, ARENA.middle).until("the fight starts", () => fighting(bossOf(g)), 5);
+  };
+
+  it("GIVEN a platform in the arena WHEN the turtle boss goes to a player behind it, from both sides THEN it does not stop, push or lift him", () => {
+    for (const row of [1, 2] as const) {
+      for (const side of [-1, 1] as const) {
+        const g = withPlatform(row);
+        const x = side === -1 ? ARENA.left + 4 : ARENA.right - PLAYER_WIDTH - 4;
+        bossOf(g).x = ARENA.middle - side * 100 - BOSS_SIZE.turtleBoss.width / 2;
+        let before = bossOf(g).x;
+        g.until("he is behind the platform", () => (bossCentre(g) - ARENA.middle) * side > 60, 400, () => {
+          bossOf(g).superIn = 999; // only walking
+          putPlayer(g, 0, x);
+          const boss = bossOf(g);
+          g.expect((boss.x - before) * side > 0.5 && (boss.x - before) * side < 1, `he moved ${boss.x - before}px in a step`);
+          assert.equal(boss.y + BOSS_SIZE.turtleBoss.height, ARENA.ground, "he stays above the ground");
+          before = boss.x;
+        });
+      }
+    }
+  });
+
+  it("GIVEN a player who stands on a platform WHEN the turtle boss passes below THEN they are not touched or bounced, and it is not a landing", () => {
+    for (const row of [1, 2] as const) {
+      const g = withPlatform(row);
+      const stands = { x: ARENA.middle - PLAYER_WIDTH / 2, y: row * TILE - PLAYER_HEIGHT };
+      g.set(0, { ...stands, vx: 0, vy: 0, onGround: true }).wait(2);
+      for (let at = ARENA.middle - 60; at < ARENA.middle + 60; at += 0.7) {
+        Object.assign(bossOf(g), { x: at - BOSS_SIZE.turtleBoss.width / 2, state: "walking", superIn: 999 });
+        g.wait(1);
+        const { x, y, onGround, lives, safeSteps } = g.player(0);
+        assert.deepEqual({ x, y, onGround, lives, safeSteps }, { ...stands, onGround: true, lives: 5, safeSteps: 0 }, `he is at ${at}, platform in row ${row}`);
+        assert.equal(bossOf(g).hitsLeft, 15);
+      }
+    }
+  });
+
+  for (const kind of KINDS) {
+    const { width, height } = BOSS_SIZE[kind];
+
+    it(`GIVEN the punch of the ${kind} WHEN a player in reach is in the air THEN it hits up to 28 px above the ground, and not higher, so it can be jumped over`, () => {
+      for (const [up, lives] of [[0, 4], [26, 4], [30, 5]] as const) {
+        const g = fight(kind);
+        g.until("he warns", () => bossOf(g).state === "punchWarning", 600);
+        const stay = () => putPlayer(g, 0, bossCentre(g) + bossOf(g).facing * 30 - PLAYER_WIDTH / 2, up);
+        stay();
+        g.until("he rests", () => bossOf(g).state === "resting", 300, stay);
+        assert.equal(g.player(0).lives, lives, `${up}px above the ground`);
+      }
+    });
+
+    it(`GIVEN the ${kind} WHEN a player punches or lands at the edge of his hit area THEN it counts just inside, and not just outside`, () => {
+      for (const side of [-1, 1] as const) {
+        for (const [gap, hits] of [[PUNCH_REACH - 2, 1], [PUNCH_REACH + 2, 0]] as const) {
+          const g = fight(kind);
+          bossOf(g).x = ARENA.middle; // far from the edges of the screen
+          besideBoss(g, 0, side, gap).hold(0, "punch", 1);
+          assert.equal(BOSS_HITS[kind] - bossOf(g).hitsLeft, hits, `a punch from ${gap}px on side ${side}`);
+        }
+        for (const [inside, hits] of [[4, 1], [-4, 0]] as const) {
+          const g = fight(kind);
+          const middle = bossCentre(g) + side * ((width + PLAYER_WIDTH) / 2 - inside);
+          g.set(0, { x: middle - PLAYER_WIDTH / 2, y: ARENA.ground - height - PLAYER_HEIGHT - 2, vx: 0, vy: 3, onGround: false }).wait(3);
+          assert.equal(BOSS_HITS[kind] - bossOf(g).hitsLeft, hits, `a landing ${inside}px inside on side ${side}`);
+        }
+      }
+    });
+
+    it(`GIVEN a player on the ground beside the ${kind} WHEN they jump to him and hold the button THEN they land on him for 1 hit, unharmed`, () => {
+      for (const side of [-1, 1] as const) {
+        for (const gap of [10, 25, 40]) {
+          const g = besideBoss(fight(kind), 0, side, gap);
+          g.press(0, "jump").until("they land on him", () => bossOf(g).hitsLeft < BOSS_HITS[kind], 90, () => {
+            // Steer to his middle, as a player does.
+            const way = bossCentre(g) - centre(g.player(0).x);
+            g.release(0, ["left", "right"]);
+            if (Math.abs(way) > 3) g.press(0, way > 0 ? "right" : "left");
+          });
+          g.expect(g.player(0).vy < 0, "they bounce");
+          assert.deepEqual([BOSS_HITS[kind] - bossOf(g).hitsLeft, g.player(0).lives], [1, 5], `${gap}px away on side ${side}`);
+        }
+      }
+    });
+
+    it(`GIVEN the warning of the ${kind} WHEN a player anywhere in reach walks away after half a second, or past him when the edge is behind them THEN his punch misses`, () => {
+      for (const side of [-1, 1] as const) {
+        for (const place of [0, 15, 30, "corner"] as const) {
+          const g = fight(kind);
+          const edge = side === 1 ? ARENA.right - PLAYER_WIDTH / 2 : ARENA.left + PLAYER_WIDTH / 2;
+          const x = place === "corner" ? edge : ARENA.middle;
+          bossOf(g).x = x - side * 40 - width / 2;
+          g.until("he warns", () => bossOf(g).state === "punchWarning", 600, () => putPlayer(g, 0, x - PLAYER_WIDTH / 2));
+          g.expect(bossOf(g).facing === side, "he looks at the player");
+          if (place !== "corner") putPlayer(g, 0, bossCentre(g) + side * place - PLAYER_WIDTH / 2);
+          const [away, past] = side === 1 ? (["right", "left"] as const) : (["left", "right"] as const);
+          g.wait(30).press(0, place === "corner" ? past : away).until("he rests", () => bossOf(g).state === "resting", 300);
+          g.expect(g.player(0).lives === 5, `from ${place}, side ${side}`);
+        }
+      }
+    });
+  }
+});
+
 describe("B2 what a boss does", () => {
   for (const kind of KINDS) {
     it(`GIVEN the ${kind} between two players WHEN he walks THEN he goes to the nearest one who is not out`, () => {
@@ -91,7 +203,7 @@ describe("B2 what a boss does", () => {
         for (const nearestIsOut of [false, true]) {
           const g = fight(kind, 2);
           const from = ARENA.middle;
-          bossOf(g).x = from - BOSS_WIDTH / 2;
+          bossOf(g).x = from - sizeOf(bossOf(g)).width / 2;
           putPlayer(g, 0, from + side * 100 - PLAYER_WIDTH / 2);
           putPlayer(g, 1, from - side * 145 - PLAYER_WIDTH / 2);
           if (nearestIsOut) g.set(0, { lives: 0 });
@@ -125,7 +237,8 @@ describe("B2 what a boss does", () => {
         g.until("he warns", () => bossOf(g).state === "punchWarning", 600, () => protect(g));
         return g.set(0, { safeSteps: 0 });
       };
-      for (const [gap, lives] of [[1, 4], [BOSS_PUNCH_REACH - 2, 4], [BOSS_PUNCH_REACH + 2, 5]] as const) {
+      const reach = BOSS_PUNCH_FROM_MIDDLE - BOSS_SIZE[kind].width / 2;
+      for (const [gap, lives] of [[1, 4], [reach - 2, 4], [reach + 2, 5]] as const) {
         const g = warning();
         g.until("he rests", () => bossOf(g).state === "resting", 300, () => besideBoss(g, 0, bossOf(g).facing, gap));
         assert.equal(g.player(0).lives, lives, `${gap}px in front of him`);
@@ -182,12 +295,13 @@ describe("B2 what a boss does", () => {
         const parts = [{ state: "walking" as Boss["state"], steps: 0, start: 0 }];
         wildFight(kind, seed, 3600, (g) => {
           const { x, y, state } = bossOf(g);
+          const { width, height } = BOSS_SIZE[kind];
           const part = parts.at(-1)!;
           if (part.state === state) part.steps += 1;
           else parts.push({ state, steps: 1, start: g.state.tick });
-          g.expect(x >= ARENA.left - 0.01 && x + BOSS_WIDTH <= ARENA.right + 0.01, "he left the arena");
-          g.expect(!insideSolid(g.state.level, { x: Math.round(x * 100) / 100, y }, BOSS_WIDTH, BOSS_HEIGHT), "he is inside the ground");
-          if (state !== "jumping") assert.equal(y + BOSS_HEIGHT, ARENA.ground, `on the ground while ${state}`);
+          g.expect(x >= ARENA.left - 0.01 && x + width <= ARENA.right + 0.01, "he left the arena");
+          g.expect(!insideSolid(g.state.level, { x: Math.round(x * 100) / 100, y }, width, height), "he is inside the ground");
+          if (state !== "jumping") assert.equal(y + height, ARENA.ground, `on the ground while ${state}`);
           assert.equal(g.state.cameraX, ARENA.left);
         });
         parts.pop(); // not finished
@@ -251,7 +365,7 @@ describe("B3 the hunter's jump", () => {
 
   it("GIVEN the mark WHEN he lands THEN players near it lose one life, and those further away or more than a tile above the ground lose none", () => {
     // Beside him, so that nobody lands on him.
-    const beside = (BOSS_WIDTH + PLAYER_WIDTH) / 2 + 2;
+    const beside = (BOSS_SIZE.hunter.width + PLAYER_WIDTH) / 2 + 2;
     assert.ok(beside < AXE_REACH - 7, "the axe reaches further than his body");
     const half = PLAYER_WIDTH / 2 + 1;
     for (const side of [-1, 1]) {
@@ -323,7 +437,7 @@ describe("B5 hitting a boss", () => {
     for (const [safeSteps, hitsLeft] of [[0, 9], [30, 10]] as const) {
       const g = fight("hunter");
       bossOf(g).safeSteps = safeSteps;
-      dropOn(g, 0, bossOf(g), BOSS_WIDTH);
+      dropOn(g, 0, bossOf(g), sizeOf(bossOf(g)).width);
       g.until("the player bounces", () => g.player(0).vy < 0, 5);
       assert.equal(bossOf(g).hitsLeft, hitsLeft);
       g.wait(5).expect(g.player(0).y + PLAYER_HEIGHT < bossOf(g).y, "up in the air");
@@ -389,7 +503,7 @@ describe("B5 hitting a boss", () => {
   it("GIVEN a barrel that explodes on the ground beside him WHEN the blast reaches him THEN it is 3 hits, once, and when it does not reach him none", () => {
     for (const [gap, hitsLeft] of [[BLAST_RADIUS - 12, 7], [BLAST_RADIUS + 12, 10]] as const) {
       const g = fight("hunter");
-      bossOf(g).x = ARENA.right - BOSS_WIDTH;
+      bossOf(g).x = ARENA.right - sizeOf(bossOf(g)).width;
       g.state.barrels.push({ x: bossOf(g).x - gap - BARREL_SIZE / 2, y: ARENA.ground - BARREL_SIZE - 1, vx: 0, vy: 3 });
       g.wait(1).expect(g.state.explosions.length === 1, "it explodes on the ground").wait(40, () => protect(g));
       assert.equal(bossOf(g).hitsLeft, hitsLeft, `${gap}px beside him`);
@@ -407,7 +521,7 @@ describe("B5 hitting a boss", () => {
   it("GIVEN the hunter at the top of his jump, with only his feet on the screen WHEN the frenzy is used THEN it is 3 hits", () => {
     const g = fight("hunter");
     g.until("he is at the top", () => bossOf(g).state === "jumping" && bossOf(g).vy >= 0, 1800, () => protect(g));
-    g.expect(bossOf(g).y < 0 && bossOf(g).y + BOSS_HEIGHT > 0, "only a part of him is on the screen");
+    g.expect(bossOf(g).y < 0 && bossOf(g).y + sizeOf(bossOf(g)).height > 0, "only a part of him is on the screen");
     g.set(0, { charge: 5 }).hold(0, "superPower", 1);
     assert.equal(bossOf(g).hitsLeft, 7);
   });
@@ -429,13 +543,13 @@ describe("B5 hitting a boss", () => {
 
 describe("B5b bouncing off a boss", () => {
   /** Player 1 falls on the boss, `offset` px from his middle. */
-  const dropAt = (g: Play, offset: number) => dropOn(g, 0, { x: bossOf(g).x + offset, y: bossOf(g).y }, BOSS_WIDTH);
+  const dropAt = (g: Play, offset: number) => dropOn(g, 0, { x: bossOf(g).x + offset, y: bossOf(g).y }, sizeOf(bossOf(g)).width);
   const untilStanding = (g: Play) => g.until("the player stands", () => g.player(0).onGround, 200, () => protect(g));
   const hits = (g: Play) => BOSS_HITS[bossOf(g).kind] - bossOf(g).hitsLeft;
 
   for (const kind of KINDS) {
     it(`GIVEN one landing on the ${kind} WHEN no button is held after it THEN it is exactly 1 hit, and the player comes down beside him, on the side with room`, () => {
-      for (const [where, x] of [["left edge", ARENA.left], ["middle", ARENA.middle], ["right edge", ARENA.right - BOSS_WIDTH]] as const) {
+      for (const [where, x] of [["left edge", ARENA.left], ["middle", ARENA.middle], ["right edge", ARENA.right - BOSS_SIZE[kind].width]] as const) {
         for (const offset of [-8, -3, 3, 8]) {
           for (const safeSteps of [0, 20]) {
             const g = fight(kind);
@@ -479,7 +593,7 @@ describe("B5b bouncing off a boss", () => {
     const g = fight("turtleBoss", 2);
     dropAt(g, 3).until("the player bounces", () => g.player(0).vy < 0, 5);
     bossOf(g).safeSteps = 0;
-    dropOn(g, 1, bossOf(g), BOSS_WIDTH).until("the partner bounces", () => g.player(1).vy < 0, 5);
+    dropOn(g, 1, bossOf(g), sizeOf(bossOf(g)).width).until("the partner bounces", () => g.player(1).vy < 0, 5);
     assert.equal(hits(g), 2);
     bossOf(g).safeSteps = 0;
     g.set(0, { x: bossOf(g).x - PLAYER_WIDTH - 2, y: bossOf(g).y, facing: 1, onGround: false }).hold(0, "punch", 1);

@@ -46,7 +46,9 @@ turtles, and beat the boss at the end of each level: the hunter in level 1, and 
 - The hunter needs 10 hits and the turtle boss 15. A punch or a jump on his head is 1 hit, a super power is 3.
   A jump on his head throws you off to the side.
 - The hunter jumps to the red mark on the ground. Walk away from it, and punch him while his axe is stuck.
-- The turtle boss throws ink. A monster grows out of the puddle. Nothing defeats it, but it goes away after 5 seconds.
+- The turtle boss flies just above the ground in his vessel, also in front of the platforms. He gets tired after each
+  attack: punch him while his tongue hangs out. His super attack is ink. A monster
+  grows out of the puddle. Nothing defeats it, but it goes away after 5 seconds.
 - New fruit appears during a boss fight, so you can bring your partner back.
 - After level 1, level 2 starts by itself. When everybody is out, the same level starts again.
 - The pause menu goes on with the game, restarts the level, starts any level, or goes back to the start screen. Choose with
@@ -102,7 +104,7 @@ writes its own adapters, the code that connects a port to the real thing.
 | --- | --- |
 | `src/core/` | The rules: level, movement, lives, fruit, powers, enemies, bosses, pause menu. No browser code. |
 | `src/core/ports.ts` | The ports: `InputSource` (which buttons are down) and `Renderer` (draw this). |
-| `src/adapters/browser/` | The browser adapters: keyboard, Switch 2 controllers, canvas, texts, screen lock. |
+| `src/adapters/browser/` | The browser adapters: keyboard, Switch 2 controllers, canvas, figures (how everybody looks), texts, screen lock. |
 | `src/main.ts` | Puts the pieces together. |
 
 To add a platform, write these three things and leave `src/core/` as it is:
