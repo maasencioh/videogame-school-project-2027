@@ -4,19 +4,15 @@ import {
   AXE_STUCK_STEPS,
   BARREL_SIZE,
   BLAST_RADIUS,
-  BOSS_HEIGHT,
   BOSS_HITS,
   BOSS_HURT_STEPS,
   BOSS_JUMP_STEPS,
-  BOSS_PUNCH_REACH,
   BOSS_PUNCH_STEPS,
-  BOSS_WIDTH,
-  ENEMY_SIZE,
+  BOSS_SIZE,
   EXPLOSION_STEPS,
   FRENZY_STEPS,
   FULL_CHARGE,
-  INK_MONSTER_STEPS,
-  INK_PUDDLE_STEPS,
+  INK_HAND,
   INK_SIZE,
   MAX_LIVES,
   PLAYER_HEIGHT,
@@ -26,67 +22,47 @@ import {
   PUNCH_WARNING_STEPS,
   SUPER_WARNING_STEPS,
   VIEW_WIDTH,
+  clamp,
   isFighting,
   type Barrel,
   type Boss,
-  type Enemy,
   type Explosion,
   type GameState,
-  type Ink,
   type Player,
 } from "../../core/game.ts";
 import { TILE, type Fruit, type Point } from "../../core/level.ts";
 import type { MenuOption, PauseMenu, Renderer } from "../../core/ports.ts";
+import {
+  BOSS_SCALE,
+  burst,
+  circle,
+  drawBossFigure,
+  drawFigure,
+  drawFlyingTurtle,
+  drawInk,
+  drawInkBall,
+  drawMushroom,
+  drawStump,
+  ellipse,
+  legStep,
+  rect,
+  shape,
+  type Ctx,
+  type Wood,
+} from "./figures.ts";
 import type { Texts } from "./texts.ts";
-
-type Ctx = CanvasRenderingContext2D;
 
 const COLOR = {
   border: "#1b2a49",
-  stump: "#a98a63",
-  stumpTop: "#dcc194",
   pit: "#3b2a4d",
   leaf: "#2f8f3a",
-  shell: "#8a4fc9",
-  shellSpot: "#b184e6",
-  turtle: "#f2c14e",
-  wing: "#ffffff",
-  wingEdge: "#8fa3c4",
-  cap: "#2f6fd0",
-  capLight: "#8fc1ff",
   stem: "#e9dcc3",
-  cheek: "#ff8fa3",
   dark: "#2b2140",
   white: "#ffffff",
-  rabbit: "#fff1dc",
-  rabbitPink: "#ff9db0",
-  rabbitEdge: "#d8b48c",
-  scarf: "#1fa39a",
-  gorilla: "#8c1c38",
-  gorillaEdge: "#ffc9b8",
-  gorillaFace: "#d3bfae",
   glove: "#e8396b",
   barrel: "#a4602c",
   barrelBand: "#ffd23f",
   blast: "#ff7a2f",
-  coat: "#e0a030",
-  coatLine: "#b5761c",
-  skin: "#f3c9a5",
-  beard: "#7b4527",
-  hat: "#2f7d57",
-  hatBand: "#1d5239",
-  iron: "#dfe6ee",
-  mint: "#9fe3b4",
-  mintEdge: "#3f8f6c",
-  belly: "#fff0c9",
-  bossShell: "#e0683c",
-  bossShellSpot: "#ffb083",
-  captain: "#26356b",
-  ink: "#2c2070",
-  inkLight: "#5b4bc4",
-  inkEdge: "#b9b0ff",
-  inkMouth: "#3fd9d0",
-  inkEye: "#e4ff6b",
   danger: "#ff3b4e",
   flag: "#e8396b",
   pole: "#6b5b4b",
@@ -107,6 +83,7 @@ interface Place {
   cloud: string;
   hill: string;
   field: string;
+  tree: Wood;
   dirt: string;
   dirtSpot: string;
   grass: string;
@@ -119,6 +96,7 @@ const PLACES: Place[] = [
     cloud: "#ffffff",
     hill: "#c3d79a",
     field: "#b2c788",
+    tree: { bark: "#6d4d38", shade: "#4c3328", broken: "#c49a66" },
     dirt: "#b5763f",
     dirtSpot: "#9a6232",
     grass: "#4fb548",
@@ -129,6 +107,7 @@ const PLACES: Place[] = [
     cloud: "#e9a5b8",
     hill: "#9a7fa8",
     field: "#85709b",
+    tree: { bark: "#553a5c", shade: "#3a2545", broken: "#b0809a" },
     dirt: "#7d5668",
     dirtSpot: "#664456",
     grass: "#3f9a7c",
@@ -156,18 +135,11 @@ const STUMPS = [
 const FRUIT_BOB = 0.08;
 const SPARKLE_SPEED = 0.06;
 const BARREL_SPIN = 0.2;
-const WING_FLAP = 0.3;
-/** Legs swap every this many px walked. */
-const STRIDE = 6;
 /** A player who is safe changes between solid and see-through every this many steps. */
 const FLICKER_STEPS = 6;
 const FLICKER_ALPHA = 0.3;
-/** Size of a fist that hits. At rest the hands are smaller. */
-const FIST_RADIUS = 4;
 /** How far the arm is during a punch: -1 pulled back, 0 at rest, 1 stretched. Stretched early, because a punch hits at once. */
 const PUNCH_MOVES = [-1, -1, 0.5, 1, 1, 1, 1, 0.85, 0.65, 0.45, 0.3, 0.15];
-/** How much the body leans with the arm, in px per px of height. */
-const LEAN = 0.12;
 /** The places of the rabbit during the frenzy, as a part of the screen. It jumps from one to the next. */
 const FRENZY_PLACES = [
   [0.62, 0.66],
@@ -187,15 +159,23 @@ const FRENZY_PLACES = [
 const COPY_EVERY = 2;
 const COPY_STEPS = FRENZY_STEPS - COPY_EVERY * (FRENZY_PLACES.length + 1);
 const COPY_SIZE = 1.35;
-/** Bosses are drawn in the same small units as the players, and then this much bigger. */
-const BOSS_SCALE = 2;
 const BOSS_FLICKER_ALPHA = 0.5;
+/** The part around the feet that a figure can fill, also with an arm or an axe stretched out. Before its own scale. */
+const PICTURE = { x: -32, y: -36, width: 64, height: 44 };
+let pictureCtx: Ctx | undefined;
 /** Steps to move an arm of a boss to its next place. */
 const ARM_STEPS = 8;
 const WARNING_SPEED = 0.15;
+/** The sign for a punch is this high above the ground, just over the head. */
+const SIGN_HEIGHT: Readonly<Record<Boss["kind"], number>> = { hunter: 58, turtleBoss: 72 };
+/** Where the stars turn around the head of a defeated boss: in front of his middle, and above the ground. */
+const DIZZY_PLACE: Readonly<Record<Boss["kind"], { ahead: number; up: number }>> = {
+  hunter: { ahead: -4, up: 42 },
+  turtleBoss: { ahead: 8, up: 34 },
+};
+/** Space that a defeated boss needs at each side of his middle. */
+const LYING_ROOM = 38;
 const DUST_STEPS = 20;
-/** The ink monster grows and shrinks in this time. */
-const GROW_STEPS = 12;
 const PANEL_WIDTH = 66;
 const PANEL_HEIGHT = 23;
 const PANEL_MARGIN = 4;
@@ -253,7 +233,7 @@ export function createCanvasRenderer(canvas: HTMLCanvasElement, texts: () => Tex
       const won = state.status === "won";
       // Behind the players, so a big blast or the frenzy never hides them.
       for (const explosion of won ? [] : state.explosions) drawExplosion(ctx, explosion);
-      if (state.boss) drawBoss(ctx, state.boss, state.tick);
+      if (state.boss) drawBoss(ctx, state.boss, state.cameraX, state.tick);
       for (const player of state.players) {
         if (player.frenzySteps > 0 && player.lives > 0 && !won) drawFrenzy(ctx, player, state.cameraX, viewHeight);
       }
@@ -309,7 +289,7 @@ function drawScenery(ctx: Ctx, place: Place, cameraX: number, viewHeight: number
   const fieldY = viewHeight - FIELD_HEIGHT;
   rect(ctx, place.field, 0, fieldY, VIEW_WIDTH, FIELD_HEIGHT);
   for (let x = -offset; x < VIEW_WIDTH; x += SCENERY_WIDTH) {
-    for (const [stumpX, width] of STUMPS) drawStump(ctx, x + stumpX, fieldY + 4, width);
+    for (const [stumpX, width] of STUMPS) drawStump(ctx, x + stumpX, fieldY + 4, width, place.tree);
   }
   rect(ctx, COLOR.pit, 0, viewHeight - PIT_HEIGHT, VIEW_WIDTH, PIT_HEIGHT);
 }
@@ -333,16 +313,6 @@ function drawGround(ctx: Ctx, place: Place, { level, cameraX }: GameState): void
 function drawFlag(ctx: Ctx, { x, y }: Point): void {
   rect(ctx, COLOR.pole, x + 3, y, 2, TILE);
   shape(ctx, COLOR.flag, [x + 5, y], [x + 16, y + 4], [x + 5, y + 9]);
-}
-
-/** What is left of a tree. x is the middle and y the bottom. */
-function drawStump(ctx: Ctx, x: number, y: number, width: number): void {
-  const half = width / 2;
-  const top = y - width * 0.7;
-  shape(ctx, COLOR.stump, [x - half, top], [x + half, top], [x + half + 3, y], [x - half - 3, y]);
-  ellipse(ctx, COLOR.stumpTop, x, top, half, width / 6);
-  ellipse(ctx, COLOR.stump, x, top, half * 0.6, width / 10);
-  ellipse(ctx, COLOR.stumpTop, x, top, half * 0.4, width / 15);
 }
 
 function drawFruit(ctx: Ctx, { x, y, special }: Fruit, tick: number): void {
@@ -376,69 +346,10 @@ function drawFruitShape(ctx: Ctx, color: string, x: number, y: number, radius: n
   circle(ctx, COLOR.white, x - radius * 0.4, y - radius * 0.4, radius * 0.22);
 }
 
-/** Draws looking right, around the middle of the feet, and mirrors when it walks left. */
-function drawMushroom(ctx: Ctx, { x, y, vx }: Enemy): void {
-  ctx.save();
-  ctx.translate(x + ENEMY_SIZE / 2, y + ENEMY_SIZE);
-  ctx.scale(vx < 0 ? -1 : 1, 1);
-  const step = legStep(x);
-  ellipse(ctx, COLOR.dark, -2.5 + step, -1, 2, 1);
-  ellipse(ctx, COLOR.dark, 2.5 - step, -1, 2, 1);
-  ellipse(ctx, COLOR.stem, 0, -4, 4, 3.2);
-  rect(ctx, COLOR.stem, -3, -8, 6, 4);
-  // The cap hangs down a little at the sides, with its pale underside in the middle.
-  ctx.fillStyle = COLOR.cap;
-  ctx.beginPath();
-  ctx.moveTo(-7.5, -6);
-  ctx.bezierCurveTo(-7.5, -11, -3.5, -14.5, 0, -14.5);
-  ctx.bezierCurveTo(3.5, -14.5, 7.5, -11, 7.5, -6);
-  ctx.quadraticCurveTo(0, -9, -7.5, -6);
-  ctx.fill();
-  ellipse(ctx, COLOR.capLight, -2.8, -11.2, 1.8, 1.1);
-  circle(ctx, COLOR.capLight, 1.8, -12, 0.6);
-  circle(ctx, COLOR.capLight, 3.8, -9.8, 0.7);
-  circle(ctx, COLOR.dark, 0.2, -5.2, 0.9);
-  circle(ctx, COLOR.dark, 2.9, -5.2, 0.9);
-  circle(ctx, COLOR.cheek, -1.4, -3.6, 0.8);
-  ctx.restore();
-}
-
-/** Draws looking right, around the middle of the belly, and mirrors when the turtle flies left. */
-function drawFlyingTurtle(ctx: Ctx, { x, y, vx }: Enemy, tick: number): void {
-  ctx.save();
-  ctx.translate(x + ENEMY_SIZE / 2, y + ENEMY_SIZE);
-  ctx.scale(vx < 0 ? -1 : 1, 1);
-  const flap = Math.sin(tick * WING_FLAP) * 0.7;
-  drawWing(ctx, 1.5, -8, flap + 0.5);
-  rect(ctx, COLOR.turtle, -5, -3, 3, 2.5);
-  rect(ctx, COLOR.turtle, 2, -3, 3, 2.5);
-  shape(ctx, COLOR.turtle, [-6, -4], [-9, -2.5], [-5, -2.5]);
-  circle(ctx, COLOR.turtle, 6.5, -6.5, 3);
-  circle(ctx, COLOR.dark, 7.5, -7.2, 0.9);
-  halfEllipse(ctx, COLOR.shell, -1, -3, 6.5, 9);
-  circle(ctx, COLOR.shellSpot, -1, -9, 1.9);
-  circle(ctx, COLOR.shellSpot, -4.3, -5.6, 1.5);
-  circle(ctx, COLOR.shellSpot, 2.3, -5.6, 1.5);
-  drawWing(ctx, -2, -8, flap);
-  ctx.restore();
-}
-
-/** A wing that starts at this place and points up and back. */
-function drawWing(ctx: Ctx, x: number, y: number, angle: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle - 0.6);
-  ellipse(ctx, COLOR.wingEdge, 0, -5, 3.1, 6.1);
-  ellipse(ctx, COLOR.wing, 0, -5, 2.4, 5.4);
-  rect(ctx, COLOR.wingEdge, -0.3, -8, 0.6, 5);
-  ctx.restore();
-}
-
 /** Draws looking right, around the middle of the feet, and mirrors when the player looks left. */
 function drawPlayer(ctx: Ctx, player: Player): void {
   const { frenzySteps, punchSteps } = player;
   ctx.save();
-  if (Math.floor(player.safeSteps / FLICKER_STEPS) % 2 === 1) ctx.globalAlpha = FLICKER_ALPHA;
   ctx.translate(player.x + PLAYER_WIDTH / 2, player.y + PLAYER_HEIGHT);
   ctx.scale(player.facing, 1);
   let reach = 0;
@@ -456,213 +367,50 @@ function drawPlayer(ctx: Ctx, player: Player): void {
       rect(ctx, COLOR.white, lineX + 2 * Math.sin(frenzySteps + lineY), lineY, 6, 1);
     }
   }
-  drawFigure(ctx, player.character, reach, player.onGround ? legStep(player.x) : 1);
+  const step = player.onGround ? legStep(player.x) : 1;
+  const alpha = isSeeThrough(player.safeSteps) ? FLICKER_ALPHA : 1;
+  drawFaded(ctx, alpha, (to) => drawFigure(to, player.character, reach, step));
   ctx.restore();
 }
 
-/** The whole character. Reach says where the punching arm is, as in PUNCH_MOVES. */
-function drawFigure(ctx: Ctx, character: Player["character"], reach: number, step: number): void {
-  rect(ctx, COLOR.dark, -4 - step, -3, 3, 3);
-  rect(ctx, COLOR.dark, 1 + step, -3, 3, 3);
+function isSeeThrough(safeSteps: number): boolean {
+  return Math.floor(safeSteps / FLICKER_STEPS) % 2 === 1;
+}
+
+/** A figure has many layers. One finished picture of it can be see-through without showing the layers below. */
+function drawFaded(ctx: Ctx, alpha: number, draw: (to: Ctx) => void): void {
+  if (alpha === 1) draw(ctx);
+  else drawPicture(ctx, takePicture(ctx, draw), alpha);
+}
+
+/** Draws on a hidden canvas, as sharp as on the screen. The next picture replaces it. */
+function takePicture(ctx: Ctx, draw: (to: Ctx) => void): HTMLCanvasElement {
+  pictureCtx ??= document.createElement("canvas").getContext("2d")!;
+  const { canvas } = pictureCtx;
+  const scale = ctx.getTransform().d;
+  // This also clears it.
+  canvas.width = Math.ceil(PICTURE.width * scale);
+  canvas.height = Math.ceil(PICTURE.height * scale);
+  pictureCtx.setTransform(scale, 0, 0, scale, -PICTURE.x * scale, -PICTURE.y * scale);
+  draw(pictureCtx);
+  return canvas;
+}
+
+function drawPicture(ctx: Ctx, picture: HTMLCanvasElement, alpha: number): void {
   ctx.save();
-  ctx.transform(1, 0, -LEAN * reach, 1, 0, 0);
-  drawCharacter(ctx, character, reach);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(picture, PICTURE.x, PICTURE.y, PICTURE.width, PICTURE.height);
   ctx.restore();
-}
-
-function drawCharacter(ctx: Ctx, character: Player["character"], reach: number): void {
-  if (character === "rabbit") drawRabbit(ctx);
-  else drawGorilla(ctx);
-  drawArm(ctx, ARMS[character], reach);
-}
-
-/** The same arm on the other side, at rest. */
-function drawFrontArm(ctx: Ctx, arm: Arm): void {
-  ctx.save();
-  ctx.scale(-1, 1);
-  drawArm(ctx, arm, 0);
-  ctx.restore();
-}
-
-interface ArmPose {
-  elbow: readonly [number, number];
-  hand: readonly [number, number];
-}
-
-interface Arm {
-  shoulder: readonly [number, number];
-  rest: ArmPose;
-  back: ArmPose;
-  out: ArmPose;
-  width: number;
-  color: string;
-  edge: string;
-  handColor: string;
-  handRadius: number;
-  /** Size of the hand when it hits. */
-  fistRadius: number;
-}
-
-/** Here the front of the fist is exactly PUNCH_REACH away from the player. The lean adds the last px. */
-const OUT_X = PLAYER_WIDTH / 2 + PUNCH_REACH - FIST_RADIUS - 1;
-
-const BOSS_FIST_RADIUS = 3.2;
-const BOSS_OUT_X = (BOSS_WIDTH / 2 + BOSS_PUNCH_REACH) / BOSS_SCALE - BOSS_FIST_RADIUS - 1;
-
-/** The punching arms. Everybody punches with the back arm, across the body. The front arm stays at rest. */
-const ARMS: Record<Player["character"] | Boss["kind"], Arm> = {
-  rabbit: {
-    shoulder: [1.5, -5.5],
-    rest: { elbow: [4.5, -5], hand: [4.2, -3] },
-    back: { elbow: [-5, -3], hand: [5.5, -4.5] },
-    out: { elbow: [10, -7.5], hand: [OUT_X, -7.5] },
-    width: 2.6,
-    color: COLOR.rabbit,
-    edge: COLOR.rabbitEdge,
-    handColor: COLOR.glove,
-    handRadius: 1.6,
-    fistRadius: FIST_RADIUS,
-  },
-  gorilla: {
-    shoulder: [-6.3, -8.6],
-    rest: { elbow: [-9.5, -6], hand: [-7.6, -2.2] },
-    back: { elbow: [-13, -6], hand: [-8.5, -9.5] },
-    out: { elbow: [6, -7.5], hand: [OUT_X, -7] },
-    width: 4.6,
-    color: COLOR.gorilla,
-    edge: COLOR.gorillaEdge,
-    handColor: COLOR.gorillaFace,
-    handRadius: 2.2,
-    fistRadius: FIST_RADIUS,
-  },
-  hunter: {
-    shoulder: [-4.6, -7.4],
-    rest: { elbow: [-7.6, -5.2], hand: [-6.2, -2.6] },
-    back: { elbow: [-11, -5], hand: [-7.5, -8.8] },
-    out: { elbow: [5, -7.5], hand: [BOSS_OUT_X, -6.6] },
-    width: 3,
-    color: COLOR.coat,
-    edge: COLOR.coatLine,
-    handColor: COLOR.skin,
-    handRadius: 1.5,
-    fistRadius: BOSS_FIST_RADIUS,
-  },
-  turtleBoss: {
-    shoulder: [-3.4, -7],
-    rest: { elbow: [-6.8, -5], hand: [-5.4, -2.6] },
-    back: { elbow: [-10, -4.5], hand: [-6.8, -8.4] },
-    out: { elbow: [5, -7.5], hand: [BOSS_OUT_X, -6.4] },
-    width: 2.6,
-    color: COLOR.mint,
-    edge: COLOR.mintEdge,
-    handColor: COLOR.mint,
-    handRadius: 1.5,
-    fistRadius: BOSS_FIST_RADIUS,
-  },
-};
-
-/** The front arms of the bosses, for their super attacks: -1 is up in the air, 1 is down in front. */
-const SUPER_ARMS: Record<Boss["kind"], Arm> = {
-  hunter: {
-    ...ARMS.hunter,
-    shoulder: [4.6, -7.4],
-    rest: { elbow: [7.6, -6], hand: [7.4, -4] },
-    back: { elbow: [9, -12], hand: [5.5, -16.5] },
-    out: { elbow: [9, -8], hand: [10, -4.5] },
-    fistRadius: 1.6,
-  },
-  turtleBoss: {
-    ...ARMS.turtleBoss,
-    shoulder: [3.4, -7],
-    rest: { elbow: [6.8, -5], hand: [5.6, -2.6] },
-    back: { elbow: [9, -11], hand: [4.5, -16.5] },
-    out: { elbow: [7, -9], hand: [11, -8] },
-    fistRadius: 1.6,
-  },
-};
-/** How far the axe is turned in each pose of that arm. */
-const AXE_ANGLES = { back: -0.7, rest: 0.15, out: 1.95 };
-
-function handPlace({ rest, back, out }: Arm, reach: number): [number, number] {
-  const target = reach < 0 ? back : out;
-  const amount = Math.abs(reach);
-  return [mix(rest.hand[0], target.hand[0], amount), mix(rest.hand[1], target.hand[1], amount)];
-}
-
-/** From the shoulder over the elbow to the hand. */
-function drawArm(ctx: Ctx, arm: Arm, reach: number): void {
-  const target = reach < 0 ? arm.back : arm.out;
-  const amount = Math.abs(reach);
-  const [handX, handY] = handPlace(arm, reach);
-  ctx.lineCap = "round";
-  for (const [color, width] of [
-    [arm.edge, arm.width + 1.4],
-    [arm.color, arm.width],
-  ] as const) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(...arm.shoulder);
-    ctx.quadraticCurveTo(
-      mix(arm.rest.elbow[0], target.elbow[0], amount),
-      mix(arm.rest.elbow[1], target.elbow[1], amount),
-      handX,
-      handY,
-    );
-    ctx.stroke();
-  }
-  // The hand grows into a fist on its way out.
-  const growth = Math.max(reach, -reach / 2);
-  drawFist(ctx, arm.handColor, handX, handY, arm.handRadius + (arm.fistRadius - arm.handRadius) * growth);
-}
-
-/** Long ears, a round tail and a scarf. */
-function drawRabbit(ctx: Ctx): void {
-  for (const ear of [-2, 2.5]) {
-    ellipse(ctx, COLOR.rabbit, ear, -18, 1.9, 5.5);
-    ellipse(ctx, COLOR.rabbitPink, ear, -17.5, 0.8, 4);
-  }
-  circle(ctx, COLOR.white, -5.5, -4, 2);
-  ellipse(ctx, COLOR.rabbit, 0, -4.5, 4.8, 3.5);
-  circle(ctx, COLOR.rabbit, 0.5, -10, 4.8);
-  rect(ctx, COLOR.scarf, -4, -6.5, 8.5, 2);
-  rect(ctx, COLOR.scarf, -6, -6.5, 3, 3.5);
-  circle(ctx, COLOR.dark, 0.3, -10.8, 0.9);
-  circle(ctx, COLOR.dark, 3.7, -10.8, 0.9);
-  circle(ctx, COLOR.rabbitPink, 2.2, -8.8, 0.8);
-}
-
-/** Broad shoulders, long arms and a small head. The back arm is drawn later, because it crosses the body. */
-function drawGorilla(ctx: Ctx): void {
-  // First a bit bigger in a light color: dark red alone would get lost in front of the pits and the panel.
-  for (const [color, edge] of [
-    [COLOR.gorillaEdge, 0.7],
-    [COLOR.gorilla, 0],
-  ] as const) {
-    ellipse(ctx, color, 0, -7, 7.5 + edge, 5.5 + edge);
-    circle(ctx, color, 1, -13, 4.5 + edge);
-  }
-  drawFrontArm(ctx, ARMS.gorilla);
-  ellipse(ctx, COLOR.gorillaFace, 1, -5.5, 3.8, 3);
-  ellipse(ctx, COLOR.gorillaFace, 2, -12, 3.3, 2.8);
-  circle(ctx, COLOR.dark, 0.8, -13, 0.8);
-  circle(ctx, COLOR.dark, 3.6, -13, 0.8);
-  rect(ctx, COLOR.dark, 0.9, -10.9, 2.6, 0.7);
-}
-
-function drawFist(ctx: Ctx, color: string, x: number, y: number, radius: number): void {
-  circle(ctx, COLOR.dark, x, y, radius + 0.6);
-  circle(ctx, color, x, y, radius);
-  // Two lines between the fingers.
-  rect(ctx, COLOR.dark, x + radius * 0.2, y - radius * 0.4, radius * 0.7, radius * 0.14);
-  rect(ctx, COLOR.dark, x + radius * 0.2, y + radius * 0.2, radius * 0.7, radius * 0.14);
 }
 
 /** Draws looking right, around the middle of the feet, and mirrors when he looks left. */
-function drawBoss(ctx: Ctx, boss: Boss, tick: number): void {
-  const { kind, state, stepsLeft, landingX, hurtSteps } = boss;
-  const middleX = boss.x + BOSS_WIDTH / 2;
+function drawBoss(ctx: Ctx, boss: Boss, cameraX: number, tick: number): void {
+  const { kind, state, stepsLeft, landingX, hurtSteps, facing } = boss;
+  const feetY = boss.y + BOSS_SIZE[kind].height;
   const defeated = state === "defeated";
+  let middleX = boss.x + BOSS_SIZE[kind].width / 2;
+  // He needs more room when he lies down, and all of him must be on the screen.
+  if (defeated) middleX = clamp(middleX, cameraX + LYING_ROOM, cameraX + VIEW_WIDTH - LYING_ROOM);
   const axeStuck = state === "resting" && landingX !== undefined;
   const warning = state === "punchWarning" ? PUNCH_WARNING_STEPS : SUPER_WARNING_STEPS;
   // Quickly into the pose of the warning, and then he holds it.
@@ -677,132 +425,27 @@ function drawBoss(ctx: Ctx, boss: Boss, tick: number): void {
   else if (axeStuck) superArm = Math.min(1, stepsLeft / ARM_STEPS);
 
   ctx.save();
-  if (!defeated && Math.floor(boss.safeSteps / FLICKER_STEPS) % 2 === 1) ctx.globalAlpha = BOSS_FLICKER_ALPHA;
-  ctx.translate(middleX, boss.y + BOSS_HEIGHT);
-  ctx.scale(boss.facing * BOSS_SCALE, BOSS_SCALE);
-  if (defeated) {
-    // On his back, with the feet in the air.
-    ctx.translate(6, -6.5);
-    ctx.rotate(-1.5);
-  } else {
+  ctx.translate(middleX, feetY);
+  ctx.scale(facing * BOSS_SCALE, BOSS_SCALE);
+  if (!defeated) {
     const squash = (0.15 * hurtSteps) / BOSS_HURT_STEPS;
     ctx.scale(1 + squash, 1 - squash);
   }
-
   const step = state === "jumping" ? 1 : state === "walking" ? legStep(boss.x) : 0;
-  if (kind === "hunter") {
-    rect(ctx, COLOR.dark, -4.2 - step, -3, 3.4, 3);
-    rect(ctx, COLOR.dark, 0.8 + step, -3, 3.4, 3);
-  }
-  ctx.transform(1, 0, -LEAN * (punch + Math.max(0, superArm)), 1, 0, 0);
-  if (kind === "hunter") {
-    const angle = mix(AXE_ANGLES.rest, superArm < 0 ? AXE_ANGLES.back : AXE_ANGLES.out, Math.abs(superArm));
-    if (!defeated) drawAxe(ctx, handPlace(SUPER_ARMS.hunter, superArm), angle);
-    drawHunter(ctx, defeated);
-  } else {
-    drawTurtleBoss(ctx, defeated);
-    // In front of the big shell, or nobody would see him walk.
-    for (const footX of [-2.4 - step, 3.4 + step]) {
-      ellipse(ctx, COLOR.mintEdge, footX, -1.3, 2.6, 1.6);
-      ellipse(ctx, COLOR.mint, footX, -1.4, 2.1, 1.1);
-    }
-    const radius = INK_SIZE / 2 / BOSS_SCALE;
-    if (state === "superWarning") drawInkBall(ctx, 0, -BOSS_HEIGHT / BOSS_SCALE - radius, radius * -raised);
-  }
-  drawArm(ctx, SUPER_ARMS[kind], superArm);
-  drawArm(ctx, ARMS[kind], punch);
+  const mood = defeated ? "dizzy" : state === "resting" && !axeStuck ? "tired" : "fierce";
+  const alpha = !defeated && isSeeThrough(boss.safeSteps) ? BOSS_FLICKER_ALPHA : 1;
+  drawFaded(ctx, alpha, (to) => drawBossFigure(to, kind, { punch, superArm, step, mood, tick }));
   ctx.restore();
 
-  if (hurtSteps > 0 && !defeated) burst(ctx, COLOR.gold, middleX + boss.facing * 9, boss.y + 12, 3 + hurtSteps / 4);
-  if (defeated) drawDizzyStars(ctx, middleX - boss.facing * 14, boss.groundY - 6, tick);
-  if (state === "punchWarning") drawWarning(ctx, COLOR.gold, "!", middleX, boss.y - 20, 7, tick);
-  if (state === "superWarning") drawWarning(ctx, COLOR.danger, "!!", middleX, boss.y - 44, 10, tick);
-  if (axeStuck) drawDust(ctx, landingX, boss.y + BOSS_HEIGHT, AXE_STUCK_STEPS - stepsLeft);
-}
-
-/** A bearded man with a pointed felt hat and a checked coat. */
-function drawHunter(ctx: Ctx, dizzy: boolean): void {
-  ellipse(ctx, COLOR.coatLine, 0, -5.8, 6, 4.6);
-  ellipse(ctx, COLOR.coat, 0, -5.8, 5.4, 4);
-  for (const x of [-3, 0, 3]) rect(ctx, COLOR.coatLine, x - 0.25, -9, 0.5, 6.4);
-  rect(ctx, COLOR.coatLine, -5, -5.2, 10, 0.5);
-  circle(ctx, COLOR.skin, 0.5, -11.5, 3.8);
-  // The beard covers the cheeks and hangs on the chest.
-  ctx.fillStyle = COLOR.beard;
-  ctx.beginPath();
-  ctx.moveTo(-3.4, -11.5);
-  ctx.quadraticCurveTo(-4.4, -6.5, 0.8, -4.6);
-  ctx.quadraticCurveTo(6, -6.5, 4.4, -11.5);
-  ctx.quadraticCurveTo(3.4, -9.4, 0.8, -9.7);
-  ctx.quadraticCurveTo(-2, -9.4, -3.4, -11.5);
-  ctx.fill();
-  ellipse(ctx, COLOR.cheek, 1.6, -10.4, 1, 0.8);
-  drawEyes(ctx, -0.6, 2.9, -12.2, dizzy);
-  shape(ctx, COLOR.beard, [-1.9, -14], [0.5, -13.3], [0.5, -12.9], [-1.9, -13.3]);
-  shape(ctx, COLOR.beard, [4.2, -14], [1.8, -13.3], [1.8, -12.9], [4.2, -13.3]);
-  shape(ctx, COLOR.hat, [-3.6, -14], [-2.8, -19.6], [4.4, -14]);
-  rect(ctx, COLOR.hatBand, -3.6, -15, 7.6, 1.2);
-  ellipse(ctx, COLOR.hat, 0.4, -13.9, 5.6, 0.9);
-  shape(ctx, COLOR.danger, [-2.4, -14.6], [-5.6, -18.6], [-3.6, -18.2]);
-}
-
-/** The captain of the ship, with a round shell, a white moustache and a captain's cap. */
-function drawTurtleBoss(ctx: Ctx, dizzy: boolean): void {
-  shape(ctx, COLOR.mintEdge, [-6, -3.5], [-10, -1.2], [-5, -1.5]);
-  circle(ctx, COLOR.dark, -2, -6.6, 6.5);
-  circle(ctx, COLOR.bossShell, -2, -6.6, 6);
-  for (const [x, y] of [
-    [-5.6, -9.4],
-    [-6.4, -5.4],
-    [-2.4, -11],
-  ]) {
-    circle(ctx, COLOR.bossShellSpot, x, y, 1.3);
+  if (state === "superWarning" && kind === "turtleBoss") {
+    drawInkBall(ctx, middleX + facing * INK_HAND.ahead, feetY - INK_HAND.up, (INK_SIZE / 2) * -raised);
   }
-  ellipse(ctx, COLOR.mintEdge, 0.8, -5.6, 4.9, 4.4);
-  ellipse(ctx, COLOR.belly, 1, -5.5, 4.3, 3.9);
-  rect(ctx, COLOR.bossShellSpot, -2.4, -5.8, 6.8, 0.4);
-  rect(ctx, COLOR.bossShellSpot, -1.9, -3.8, 5.8, 0.4);
-  circle(ctx, COLOR.mintEdge, 1.6, -11.6, 4.1);
-  circle(ctx, COLOR.mint, 1.6, -11.6, 3.6);
-  ellipse(ctx, COLOR.mint, 4.6, -10.8, 2.2, 1.7);
-  circle(ctx, COLOR.cheek, -0.2, -10.3, 0.8);
-  ellipse(ctx, COLOR.white, 2.9, -9.5, 1.7, 0.8);
-  ellipse(ctx, COLOR.white, 5.7, -9.5, 1.7, 0.8);
-  drawEyes(ctx, 1.5, 4.3, -12.6, dizzy);
-  ellipse(ctx, COLOR.white, 1.4, -16.4, 4.6, 1.8);
-  rect(ctx, COLOR.captain, -2.2, -16, 7.2, 1.7);
-  ellipse(ctx, COLOR.dark, 4.4, -14.3, 2.7, 0.7);
-  circle(ctx, COLOR.gold, 1.6, -15.9, 1);
-}
-
-/** Two dots, or two crosses when he is defeated. */
-function drawEyes(ctx: Ctx, left: number, right: number, y: number, dizzy: boolean): void {
-  for (const x of [left, right]) {
-    if (!dizzy) {
-      circle(ctx, COLOR.dark, x, y, 0.8);
-      continue;
-    }
-    ctx.strokeStyle = COLOR.dark;
-    ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    ctx.moveTo(x - 0.9, y - 0.9);
-    ctx.lineTo(x + 0.9, y + 0.9);
-    ctx.moveTo(x - 0.9, y + 0.9);
-    ctx.lineTo(x + 0.9, y - 0.9);
-    ctx.stroke();
-  }
-}
-
-/** The hand holds it near the end of the handle. */
-function drawAxe(ctx: Ctx, [x, y]: readonly [number, number], angle: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  rect(ctx, COLOR.dark, -0.9, -10.4, 1.8, 13.4);
-  rect(ctx, COLOR.barrel, -0.5, -10, 1, 12.6);
-  shape(ctx, COLOR.dark, [-1.6, -10.3], [0.5, -10.3], [5.3, -12.4], [5.3, -4.2], [0.5, -6.2], [-1.6, -6.2]);
-  shape(ctx, COLOR.iron, [-1, -9.7], [0.7, -9.7], [4.7, -11.4], [4.7, -5.2], [0.7, -6.8], [-1, -6.8]);
-  ctx.restore();
+  if (hurtSteps > 0 && !defeated) burst(ctx, COLOR.gold, middleX + facing * 9, feetY - 16, 3 + hurtSteps / 4);
+  if (defeated) drawDizzyStars(ctx, middleX + facing * DIZZY_PLACE[kind].ahead, feetY - DIZZY_PLACE[kind].up, tick);
+  const signY = feetY - SIGN_HEIGHT[kind];
+  if (state === "punchWarning") drawWarning(ctx, COLOR.gold, "!", middleX, signY, 7, tick);
+  if (state === "superWarning") drawWarning(ctx, COLOR.danger, "!!", middleX, signY - 18, 10, tick);
+  if (axeStuck) drawDust(ctx, landingX, feetY, AXE_STUCK_STEPS - stepsLeft);
 }
 
 /** Grows and shrinks a little, slowly enough for everybody's eyes. */
@@ -816,7 +459,7 @@ function drawWarning(ctx: Ctx, color: string, sign: string, x: number, y: number
 /** Exactly the part of the ground where the axe will hurt. It gets stronger while he comes down. */
 function drawLandingMark(ctx: Ctx, { landingX = 0, groundY, stepsLeft }: Boss): void {
   const near = 1 - stepsLeft / BOSS_JUMP_STEPS;
-  const y = groundY + BOSS_HEIGHT;
+  const y = groundY + BOSS_SIZE.hunter.height;
   ctx.save();
   ctx.globalAlpha = 0.3;
   rect(ctx, COLOR.danger, landingX - AXE_REACH, y - TILE, AXE_REACH * 2, TILE);
@@ -853,99 +496,6 @@ function drawDizzyStars(ctx: Ctx, x: number, y: number, tick: number): void {
     const angle = tick * SPARKLE_SPEED + (i * FULL_CIRCLE) / 3;
     burst(ctx, COLOR.gold, x + 11 * Math.cos(angle), y + 3.5 * Math.sin(angle), 3.5, 5);
   }
-}
-
-function drawInk(ctx: Ctx, { x, y, state, stepsLeft, vx }: Ink, tick: number): void {
-  const middleX = x + INK_SIZE / 2;
-  const floorY = y + INK_SIZE;
-  if (state === "flying") {
-    for (const [behind, size] of [
-      [5, 3],
-      [9, 2],
-    ]) {
-      circle(ctx, COLOR.ink, middleX - vx * behind, y + INK_SIZE / 2 + Math.sin(tick + behind), size);
-    }
-    drawInkBall(ctx, middleX, y + INK_SIZE / 2, INK_SIZE / 2);
-    return;
-  }
-  ellipse(ctx, COLOR.inkEdge, middleX, floorY, 11, 3.6);
-  ellipse(ctx, COLOR.ink, middleX, floorY, 10, 2.8);
-  if (state === "puddle") {
-    // The bubbles get bigger and rise higher, until the monster comes out.
-    const ready = 1 - stepsLeft / INK_PUDDLE_STEPS;
-    for (const [i, bubbleX] of [-6, 0, 5].entries()) {
-      const bubbleY = floorY - 2 - ((tick * 0.03 + i / 3) % 1) * 9 * ready;
-      circle(ctx, COLOR.inkEdge, middleX + bubbleX, bubbleY, 1.6 + 1.2 * ready);
-      circle(ctx, COLOR.inkLight, middleX + bubbleX, bubbleY, 1 + 1.2 * ready);
-    }
-    return;
-  }
-  const size = Math.min(1, (INK_MONSTER_STEPS - stepsLeft + 2) / GROW_STEPS, stepsLeft / GROW_STEPS);
-  drawInkMonster(ctx, middleX, floorY, size, tick);
-}
-
-function drawInkBall(ctx: Ctx, x: number, y: number, radius: number): void {
-  circle(ctx, COLOR.inkEdge, x, y, radius);
-  circle(ctx, COLOR.ink, x, y, radius * 0.88);
-  ellipse(ctx, COLOR.inkLight, x - radius * 0.3, y - radius * 0.35, radius * 0.3, radius * 0.2);
-}
-
-/** A hungry plant of dripping ink: wavy leaves, and a bud with two glowing eyes that opens in the middle like a beak. */
-function drawInkMonster(ctx: Ctx, x: number, y: number, size: number, tick: number): void {
-  const sway = Math.sin(tick * 0.07);
-  const open = 0.2 + 0.2 * Math.sin(tick * 0.12);
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size, size);
-  ctx.lineCap = "round";
-  for (const [edge, color] of [
-    [0.8, COLOR.inkEdge],
-    [0, COLOR.ink],
-  ] as const) {
-    ctx.fillStyle = color;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3.4 + edge * 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, -7);
-    ctx.stroke();
-    for (const side of [-1, 1]) {
-      // A leaf with a pointed end that goes up and down like a wave.
-      ctx.beginPath();
-      ctx.moveTo(0, edge);
-      ctx.bezierCurveTo(side * 4, -7 - edge, side * 7, -2 - edge, side * (12 + edge * 2), -7 - side * sway - edge);
-      ctx.bezierCurveTo(side * 10, 2 + edge, side * 5, edge, 0, edge);
-      ctx.fill();
-    }
-  }
-  circle(ctx, COLOR.inkMouth, 0, -9.5, 3.4);
-  for (const side of [-1, 1]) {
-    // One half of the bud, with its own eye. Both turn around the top of the stem.
-    ctx.save();
-    ctx.translate(0, -6);
-    ctx.scale(side, 1);
-    ctx.rotate(open);
-    for (const [edge, color] of [
-      [0.8, COLOR.inkEdge],
-      [0, COLOR.ink],
-    ] as const) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(-edge, edge);
-      ctx.bezierCurveTo(9 + edge, edge, 10 + edge, -9, -edge, -16 - edge * 2);
-      // The inner side has teeth like a saw.
-      for (let toothY = -13; toothY < 0; toothY += 3) {
-        ctx.lineTo(1.6 - edge, toothY);
-        ctx.lineTo(-edge, toothY + 1.5);
-      }
-      ctx.fill();
-    }
-    ellipse(ctx, COLOR.inkEye, 3.7, -7, 1.6, 1.9);
-    circle(ctx, COLOR.dark, 3.5, -6.7, 0.8);
-    ellipse(ctx, COLOR.inkLight, 5, -3 + sway * side, 0.6, 1.2);
-    ctx.restore();
-  }
-  ctx.restore();
 }
 
 function drawBarrel(ctx: Ctx, { x, y, vx }: Barrel, tick: number): void {
@@ -990,16 +540,20 @@ function drawFrenzy(ctx: Ctx, player: Player, cameraX: number, viewHeight: numbe
   const path = [home, ...places, home];
 
   ctx.save();
+  ctx.scale(COPY_SIZE, COPY_SIZE);
+  const copy = takePicture(ctx, (to) => drawFigure(to, "rabbit", 1, 1));
+  ctx.restore();
+  ctx.save();
   for (let i = 1; i < path.length; i++) {
     const age = FRENZY_STEPS - player.frenzySteps - (i - 1) * COPY_EVERY;
     if (age < 0 || age >= COPY_STEPS) continue;
-    drawFrenzyCopy(ctx, path[i - 1], path[i], 1 - age / COPY_STEPS);
+    drawFrenzyCopy(ctx, copy, path[i - 1], path[i], 1 - age / COPY_STEPS);
   }
   ctx.restore();
 }
 
 /** One copy that came from the place before: a trail, a smear of fainter copies behind it, and a hit at the fist. */
-function drawFrenzyCopy(ctx: Ctx, from: Point, to: Point, left: number): void {
+function drawFrenzyCopy(ctx: Ctx, copy: HTMLCanvasElement, from: Point, to: Point, left: number): void {
   const facing = to.x < from.x ? -1 : 1;
   const middle = (PLAYER_HEIGHT / 2) * COPY_SIZE;
   ctx.globalAlpha = 0.45 * left;
@@ -1011,10 +565,9 @@ function drawFrenzyCopy(ctx: Ctx, from: Point, to: Point, left: number): void {
     [0, 0.8],
   ]) {
     ctx.save();
-    ctx.globalAlpha = alpha * left;
     ctx.translate(to.x + (from.x - to.x) * behind, to.y + (from.y - to.y) * behind);
     ctx.scale(facing * COPY_SIZE, COPY_SIZE);
-    drawFigure(ctx, "rabbit", 1, 1);
+    drawPicture(ctx, copy, alpha * left);
     ctx.restore();
   }
 
@@ -1033,10 +586,9 @@ function drawPanel(ctx: Ctx, player: Player, x: number, words: Texts, gameOver: 
   rect(ctx, COLOR.panel, 0, 0, PANEL_WIDTH, PANEL_HEIGHT);
 
   ctx.save();
-  ctx.translate(10, 20);
-  ctx.scale(0.75, 0.75);
-  if (out) ctx.globalAlpha = FLICKER_ALPHA;
-  drawCharacter(ctx, player.character, 0);
+  ctx.translate(9.5, 20);
+  ctx.scale(0.5, 0.5);
+  drawFaded(ctx, out ? FLICKER_ALPHA : 1, (to) => drawFigure(to, player.character, 0, 0));
   ctx.restore();
 
   if (out) {
@@ -1078,8 +630,8 @@ function drawHeart(ctx: Ctx, color: string, x: number, y: number): void {
 
 /** Above the ground, so everybody sees the boss lying there. */
 function drawWon(ctx: Ctx, { level, isLastLevel, levelNumber }: GameState, words: Texts): void {
-  const top = 32;
-  const height = isLastLevel ? 78 : 60;
+  const top = 28;
+  const height = isLastLevel ? 72 : 60;
   const middle = top + height / 2;
   const x = VIEW_WIDTH / 2;
   rect(ctx, COLOR.shade, 0, top, VIEW_WIDTH, height);
@@ -1155,54 +707,4 @@ function text(ctx: Ctx, color: string, words: string, x: number, y: number, size
   ctx.textBaseline = "middle";
   ctx.font = `bold ${size}px ${FONT}`;
   ctx.fillText(words, x, y, maxWidth);
-}
-
-function mix(from: number, to: number, amount: number): number {
-  return from + (to - from) * amount;
-}
-
-/** 0 or 1, depending on how far something walked. */
-function legStep(x: number): number {
-  return Math.floor(x / STRIDE) % 2;
-}
-
-function rect(ctx: Ctx, color: string, x: number, y: number, width: number, height: number): void {
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, width, height);
-}
-
-function circle(ctx: Ctx, color: string, x: number, y: number, radius: number): void {
-  ellipse(ctx, color, x, y, radius, radius);
-}
-
-function ellipse(ctx: Ctx, color: string, x: number, y: number, radiusX: number, radiusY: number): void {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.ellipse(x, y, radiusX, radiusY, 0, 0, FULL_CIRCLE);
-  ctx.fill();
-}
-
-/** Only the top half, flat below. */
-function halfEllipse(ctx: Ctx, color: string, x: number, y: number, radiusX: number, radiusY: number): void {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.ellipse(x, y, radiusX, radiusY, 0, Math.PI, FULL_CIRCLE);
-  ctx.fill();
-}
-
-function shape(ctx: Ctx, color: string, ...points: [number, number][]): void {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (const [x, y] of points) ctx.lineTo(x, y);
-  ctx.fill();
-}
-
-/** A star. With few points it is thin, like a sparkle. */
-function burst(ctx: Ctx, color: string, x: number, y: number, radius: number, pointCount = 10): void {
-  const points = Array.from({ length: pointCount * 2 }, (_, i): [number, number] => {
-    const angle = (i * Math.PI) / pointCount;
-    const length = i % 2 === 0 ? radius : radius * (pointCount > 4 ? 0.65 : 0.3);
-    return [x + Math.cos(angle) * length, y + Math.sin(angle) * length];
-  });
-  shape(ctx, color, ...points);
 }

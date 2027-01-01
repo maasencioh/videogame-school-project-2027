@@ -20,16 +20,21 @@ import {
 } from "./game.ts";
 import { TILE, type BossKind, type Level, type Point } from "./level.ts";
 
-export const BOSS_WIDTH = 24;
-export const BOSS_HEIGHT = 28;
+/** The part of each boss that can be hit, down to the ground. The turtle boss sits in his vessel. */
+export const BOSS_SIZE: Readonly<Record<BossKind, { width: number; height: number }>> = {
+  hunter: { width: 24, height: 28 },
+  turtleBoss: { width: 34, height: 44 },
+};
 /** Hits to defeat each boss. Both players count together. */
 export const BOSS_HITS: Readonly<Record<BossKind, number>> = { hunter: 10, turtleBoss: 15 };
 /** What one super power counts for. */
 export const SUPER_HITS = 3;
 /** After a punch or a landing, more of them do nothing for this long. Make it longer to make the fights longer. */
 export const BOSS_SAFE_STEPS = 45;
-/** How far his punch goes in front of his box. */
-export const BOSS_PUNCH_REACH = 28;
+/** How far his punch goes in front of his box. From his middle it is equally far for both. */
+export const BOSS_PUNCH_REACH: Readonly<Record<BossKind, number>> = { hunter: 28, turtleBoss: 23 };
+/** A punch hits this high above the ground, also when the boss is taller, so a jump still goes over it. */
+const BOSS_PUNCH_HEIGHT = 28;
 /** How far the axe hurts to each side of the landing place. */
 export const AXE_REACH = 30;
 /** A new fruit appears this often during the fight, while fewer than MAX_BOSS_FRUITS lie in the arena. */
@@ -38,6 +43,8 @@ const MAX_BOSS_FRUITS = 2;
 
 /** As big as a tile, so the ink always lies on solid ground with its whole width. */
 export const INK_SIZE = TILE;
+/** The middle of the ink in his raised hand: this far in front of his middle, and this high above the ground. */
+export const INK_HAND = { ahead: 19, up: 63 };
 export const INK_FLY_STEPS = 55;
 /** Time to step away from the puddle before the monster grows. */
 export const INK_PUDDLE_STEPS = 60;
@@ -60,8 +67,8 @@ const SUPER_EVERY_STEPS: Readonly<Record<BossKind, number>> = { hunter: 330, tur
 /** The first one comes early, so everybody sees it in every fight. */
 const FIRST_SUPER_STEPS = 150;
 const BOSS_SPEED = 0.7;
-/** He starts a punch when the player is this near. Less than his reach, so standing still there gets hit. */
-const PUNCH_DISTANCE = 20;
+/** He starts a punch when the player is this near to his middle. Less than his reach, so standing still there gets hit. */
+const PUNCH_DISTANCE = 32;
 /** A player who lands on him comes down on the other side when there is less room than this beside him. */
 const BOUNCE_ROOM = TILE;
 /** For drawing: how long a hit shows. */
@@ -108,9 +115,9 @@ export interface Ink extends Body {
 export function createBoss(level: Level): Boss | undefined {
   if (!level.boss) return undefined;
   const { kind, x } = level.boss;
-  const groundY = findGround(level, level.boss) - BOSS_HEIGHT;
+  const groundY = findGround(level, level.boss) - BOSS_SIZE[kind].height;
   return {
-    x: keepInArena(level, x),
+    x: keepInArena(level, kind, x),
     y: groundY,
     vx: 0,
     vy: 0,
@@ -172,7 +179,7 @@ function walk(state: GameState, boss: Boss, target: Player): void {
     boss.superIn = SUPER_EVERY_STEPS[boss.kind];
     setState(boss, "superWarning", SUPER_WARNING_STEPS);
   } else if (isInFront(boss, target, PUNCH_DISTANCE)) setState(boss, "punchWarning", PUNCH_WARNING_STEPS);
-  else boss.x = keepInArena(state.level, boss.x + boss.vx);
+  else boss.x = keepInArena(state.level, boss.kind, boss.x + boss.vx);
 }
 
 function startNextState(state: GameState, boss: Boss, target: Player): void {
@@ -206,9 +213,10 @@ function setState(boss: Boss, next: Boss["state"], steps: number): void {
 
 /** An arc that ends with his middle where the player is now. Nothing is in his way: he jumps over the platforms. */
 function takeOff(level: Level, boss: Boss, target: Player): void {
-  const landing = keepInArena(level, middleOf(target) - BOSS_WIDTH / 2);
+  const { width } = BOSS_SIZE[boss.kind];
+  const landing = keepInArena(level, boss.kind, middleOf(target) - width / 2);
   setState(boss, "jumping", BOSS_JUMP_STEPS);
-  boss.landingX = landing + BOSS_WIDTH / 2;
+  boss.landingX = landing + width / 2;
   boss.vx = (landing - boss.x) / BOSS_JUMP_STEPS;
   boss.vy = (-jumpGravity() * (BOSS_JUMP_STEPS + 1)) / 2;
   if (boss.vx !== 0) boss.facing = boss.vx > 0 ? 1 : -1;
@@ -220,7 +228,10 @@ function jumpGravity(): number {
 
 /** An arc to the ground where the player is now, or below the player when they are in the air. */
 function throwInk(state: GameState, boss: Boss, target: Player): void {
-  const from = { x: middleOf(boss) - INK_SIZE / 2, y: boss.y - INK_SIZE };
+  const from = {
+    x: middleOf(boss) + boss.facing * INK_HAND.ahead - INK_SIZE / 2,
+    y: floorOf(boss) - INK_HAND.up - INK_SIZE / 2,
+  };
   const x = Math.floor(middleOf(target) / TILE) * TILE;
   const y = findGround(state.level, { x, y: target.y }) - INK_SIZE;
   state.ink = {
@@ -258,7 +269,7 @@ function growFruit(state: GameState, boss: Boss): void {
   const left = arenaX(level);
   const inArena = state.fruits.filter((fruit) => fruit.x >= left);
   if (inArena.length >= MAX_BOSS_FRUITS) return;
-  const y = boss.groundY + BOSS_HEIGHT - TILE;
+  const y = floorOf(boss) - TILE;
   const places: Point[] = [];
   for (let x = left; x < level.width * TILE; x += TILE) {
     const free = !level.solid(x / TILE, y / TILE) && level.solid(x / TILE, y / TILE + 1);
@@ -273,11 +284,13 @@ function growFruit(state: GameState, boss: Boss): void {
 export function isHurtByBoss({ boss, ink }: GameState, player: Player): boolean {
   if (ink?.state === "monster" && overlap(player, PLAYER_WIDTH, PLAYER_HEIGHT, ink, INK_SIZE)) return true;
   if (!boss) return false;
-  if (boss.state === "punching" && boss.stepsLeft === BOSS_PUNCH_STEPS) return isInFront(boss, player, BOSS_PUNCH_REACH);
+  if (boss.state === "punching" && boss.stepsLeft === BOSS_PUNCH_STEPS) {
+    return isInFront(boss, player, BOSS_SIZE[boss.kind].width / 2 + BOSS_PUNCH_REACH[boss.kind]);
+  }
   const axeComesDown = boss.state === "resting" && boss.landingX !== undefined && boss.stepsLeft === AXE_STUCK_STEPS;
   if (!axeComesDown) return false;
   const nearestX = clamp(boss.landingX!, player.x, player.x + PLAYER_WIDTH);
-  const height = boss.groundY + BOSS_HEIGHT - (player.y + PLAYER_HEIGHT);
+  const height = floorOf(boss) - (player.y + PLAYER_HEIGHT);
   return Math.abs(nearestX - boss.landingX!) < AXE_REACH && height <= TILE;
 }
 
@@ -285,19 +298,19 @@ export function isHurtByBoss({ boss, ink }: GameState, player: Player): boolean 
 export function hitBoss(state: GameState): void {
   const { boss } = state;
   if (!isFighting(boss)) return;
+  const { width, height } = BOSS_SIZE[boss.kind];
   const wasSafe = boss.safeSteps > 0;
   for (const player of state.players.filter(isActive)) {
     const landed =
       player.vy > 0 &&
-      overlap(player, PLAYER_WIDTH, PLAYER_HEIGHT, boss, BOSS_WIDTH, BOSS_HEIGHT) &&
-      !hasLowFeet(player, boss.y + BOSS_HEIGHT / 2);
+      overlap(player, PLAYER_WIDTH, PLAYER_HEIGHT, boss, width, height) &&
+      !hasLowFeet(player, boss.y + height / 2);
     // Only the first landing counts until the player has stood on the ground again.
     const landedAgain = landed && player.bounceOff !== 0;
     if (landed) bounceOff(player, sideWithRoom(state.level, boss, player));
 
     const fist = fistOf(player);
-    const punched =
-      player.punchSteps === PUNCH_STEPS && overlap(fist, fist.width, PLAYER_HEIGHT, boss, BOSS_WIDTH, BOSS_HEIGHT);
+    const punched = player.punchSteps === PUNCH_STEPS && overlap(fist, fist.width, PLAYER_HEIGHT, boss, width, height);
     if (((landed && !landedAgain) || punched) && !wasSafe) {
       loseHits(boss, 1);
       boss.safeSteps = BOSS_SAFE_STEPS;
@@ -309,7 +322,7 @@ export function hitBoss(state: GameState): void {
 /** The side of the boss where the player already is, or the other one at the edge of the arena. */
 function sideWithRoom(level: Level, boss: Boss, player: Player): 1 | -1 {
   if (boss.x - arenaX(level) < BOUNCE_ROOM) return 1;
-  if (level.width * TILE - (boss.x + BOSS_WIDTH) < BOUNCE_ROOM) return -1;
+  if (level.width * TILE - (boss.x + BOSS_SIZE[boss.kind].width) < BOUNCE_ROOM) return -1;
   return middleOf(player) < middleOf(boss) ? -1 : 1;
 }
 
@@ -330,10 +343,11 @@ export function startOrEndFight(state: GameState): void {
   }
 }
 
-/** Whether the player is in the part that his fist reaches, from his middle to this far in front of him. */
+/** Whether the player is where his fist goes, from his middle to this far in front of it. Only near the ground. */
 function isInFront(boss: Boss, player: Player, reach: number): boolean {
-  const x = boss.facing > 0 ? middleOf(boss) : boss.x - reach;
-  return overlap({ x, y: boss.y }, BOSS_WIDTH / 2 + reach, BOSS_HEIGHT, player, PLAYER_WIDTH, PLAYER_HEIGHT);
+  const x = middleOf(boss) - (boss.facing > 0 ? 0 : reach);
+  const y = floorOf(boss) - BOSS_PUNCH_HEIGHT;
+  return overlap({ x, y }, reach, BOSS_PUNCH_HEIGHT, player, PLAYER_WIDTH, PLAYER_HEIGHT);
 }
 
 function nearestPlayer(state: GameState, boss: Boss): Player | undefined {
@@ -341,10 +355,15 @@ function nearestPlayer(state: GameState, boss: Boss): Player | undefined {
   return state.players.filter(isActive).sort((a, b) => distance(a) - distance(b))[0];
 }
 
-function keepInArena(level: Level, x: number): number {
-  return clamp(x, arenaX(level), level.width * TILE - BOSS_WIDTH);
+function keepInArena(level: Level, kind: BossKind, x: number): number {
+  return clamp(x, arenaX(level), level.width * TILE - BOSS_SIZE[kind].width);
 }
 
 function middleOf(body: Boss | Player): number {
-  return body.x + ("kind" in body ? BOSS_WIDTH : PLAYER_WIDTH) / 2;
+  return body.x + ("kind" in body ? BOSS_SIZE[body.kind].width : PLAYER_WIDTH) / 2;
+}
+
+/** The ground below him, also while he jumps. */
+function floorOf(boss: Boss): number {
+  return boss.groundY + BOSS_SIZE[boss.kind].height;
 }

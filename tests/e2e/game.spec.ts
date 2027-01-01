@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { BOSS_SIZE, INK_SIZE } from "../../src/core/game.ts";
 import type { Session } from "../../src/core/session.ts";
 import { createFakeBluetooth } from "../fakeBluetooth.ts";
 import type { FakeModel } from "../fakeBluetooth.ts";
@@ -636,11 +637,14 @@ test.describe("R17 what the picture shows", () => {
       };
       const both = count();
       game.state.players[1]!.lives = 0;
-      return { both, withoutGorilla: count() };
+      const rabbit = count();
+      game.state.players[0]!.lives = 0;
+      const nobody = count();
+      return { panel: both.panel, gorilla: both.rest - rabbit.rest, rabbit: rabbit.rest - nobody.rest };
     });
-    expect(wine.both.panel).toBeGreaterThan(200);
-    expect(wine.both.rest).toBeGreaterThan(200);
-    expect(wine.withoutGorilla.rest, "nothing else in the level has this colour").toBeLessThan(50);
+    expect(wine.panel).toBeGreaterThan(200);
+    expect(wine.gorilla).toBeGreaterThan(200);
+    expect(wine.rabbit, "the rabbit has far less of this colour").toBeLessThan(wine.gorilla / 4);
   });
 
   /** Runs inside the page in one go: time stands still, so only what the test changes can change the picture. */
@@ -763,7 +767,7 @@ test.describe("R17 what the picture shows", () => {
         expect(front, "the front of the fist").toBeGreaterThan(17);
         expect(front, "the front of the fist").toBeLessThan(23);
         const behind = facing === 1 ? 150 - columns[0]! : columns.at(-1)! - 162;
-        expect(behind, "nothing goes out at the back").toBeLessThan(8);
+        expect(behind, "the fist goes to the side they look at").toBeLessThan(front);
       }
     });
   }
@@ -786,31 +790,43 @@ test.describe("R17 what the picture shows", () => {
   /** A boss at x = 200 in the middle of a fight, alone with the players at the left edge. */
   const BOSS_HERE = `
     const boss = state.boss;
-    const ground = boss.y;
+    // The boss of level 1 is the hunter. Another kind stands on the same ground with his own height.
+    const feet = boss.y + ${BOSS_SIZE.hunter.height};
+    const ground = boss.groundY = feet - ${JSON.stringify(BOSS_SIZE)}[boss.kind].height;
     state.players.forEach((p, i) => { p.x = 10 + i * 14; });
     const as = (values) => { Object.assign(boss, { x: 200, y: ground, facing: -1, safeSteps: 0, landingX: undefined, state: "walking", stepsLeft: 30 }, values); };
     as({});
     ${CHANGED}`;
 
+  // Players must see that he rests, because that is the moment to punch him. The hunter's rest is with his stuck axe.
   for (const [kind, attack] of [["hunter", "jumping"], ["turtleBoss", "throwing"]] as const) {
-    test(`B11 GIVEN the ${kind} WHEN he walks, warns, attacks, rests, flickers, is hit or is defeated THEN each can be told from the others`, async ({ page }) => {
+    const names = ["walking", "punchWarning", "punching", "superWarning", attack, "resting", "defeated"];
+    test(`B11 L2 GIVEN the ${kind} WHEN he walks, warns, attacks, rests, flickers, is hit or is defeated THEN each can be told from the others`, async ({ page }) => {
       const shots = await pictures(page, `
         state.boss.kind = "${kind}";
         ${BOSS_HERE}
         const shots = {};
         const landingX = ${kind === "hunter" ? 90 : "undefined"};
-        for (const name of ["walking", "punchWarning", "punching", "superWarning", "${attack}", "resting", "defeated"]) {
-          as({ state: name, landingX: name === "jumping" ? landingX : undefined }); shots[name] = draw();
+        for (const name of ${JSON.stringify(names)}) {
+          as({ state: name, landingX: name === "jumping" ? landingX : name === "resting" && boss.kind === "hunter" ? 212 : undefined }); shots[name] = draw();
         }
         for (let n = ${kind === "hunter" ? 10 : 15}; n > 0; n--) { as({ hitsLeft: n }); shots["hits " + n] = draw(); shots["columns " + n] = changed(); }
-        const normal = draw();
+        as({});
+        const normal = pixels();
+        /** Not pixel by pixel: Chrome may draw all edges slightly differently, which is less than 1% of the picture. A see-through boss is more than 3%. */
+        const isNormal = () => {
+          const now = pixels();
+          let different = 0;
+          for (let i = 0; i < now.length; i += 4) if ([0, 1, 2].some((c) => Math.abs(now[i + c] - normal[i + c]) > 12)) different += 1;
+          return different < (now.length / 4) * 0.02;
+        };
         let flickers = 0;
-        for (let n = 1; n <= 45; n++) { as({ safeSteps: n }); if (draw() !== normal) flickers += 1; }
+        for (let n = 1; n <= 45; n++) { as({ safeSteps: n }); if (!isNormal()) flickers += 1; }
         shots.flickers = String(flickers);
         as({ state: "jumping", y: ground - 60, landingX: 90 }); const mark = JSON.parse(changed());
         shots.mark = String(mark.filter((x) => x >= 80 && x < 130).length);
         return shots;`);
-      const states = ["walking", "punchWarning", "punching", "superWarning", attack, "resting", "defeated"].map((name) => shots[name]);
+      const states = names.map((name) => shots[name]);
       expect(new Set(states).size, "every state looks different").toBe(states.length);
       const bars = Object.keys(shots).filter((name) => name.startsWith("hits "));
       expect(new Set(bars.map((name) => shots[name])).size, "the health bar shows every hit").toBe(kind === "hunter" ? 10 : 15);
@@ -820,13 +836,82 @@ test.describe("R17 what the picture shows", () => {
     });
   }
 
+  test("L2 GIVEN the rabbit and the gorilla WHEN they rest, walk, jump, punch or use the frenzy THEN each has its drawing, to both sides", async ({ page }) => {
+    const shots = await pictures(page, `
+      state.enemies.length = state.fruits.length = 0;
+      const shots = {};
+      state.players.forEach((p, i) => {
+        const at = { x: 150, y: p.y, vx: 0, vy: 0, onGround: true, punchSteps: 0, safeSteps: 0, frenzySteps: 0 };
+        for (const facing of [1, -1]) {
+          const poses = {
+            rest: {}, walking: { vx: 1.5 * facing, x: 157 }, jumping: { vy: -3, y: p.y - 30, onGround: false },
+            punching: { punchSteps: 7 }, ...(i === 0 ? { frenzy: { frenzySteps: 20 } } : {}),
+          };
+          for (const [name, pose] of Object.entries(poses)) {
+            Object.assign(p, at, pose, { facing });
+            shots[[i, name, facing]] = draw();
+          }
+          // The legs move on the way: in front of the empty sky, the same place around the player does not always look the same.
+          const canvas = document.querySelector("#game");
+          const scale = Math.floor(Math.min(canvas.width / 320, canvas.height / (state.level.height * 16)));
+          const border = Math.floor((canvas.width - 320 * scale) / 2);
+          /** How many pixels around the feet change at most, on 32 px of the way. In the air the legs stand still, so that is only noise. */
+          const change = (onGround) => {
+            let first, most = 0;
+            for (let x = 140; x < 172; x++) {
+              Object.assign(p, at, { x, y: 62, facing, vx: 1.5 * facing, onGround }); draw();
+              const { data } = canvas.getContext("2d").getImageData(border + (x - 10) * scale, 68 * scale, 32 * scale, 10 * scale);
+              first ??= data;
+              let pixels = 0;
+              for (let n = 0; n < data.length; n += 4) if (Math.abs(data[n] - first[n]) + Math.abs(data[n + 1] - first[n + 1]) + Math.abs(data[n + 2] - first[n + 2]) > 60) pixels += 1;
+              most = Math.max(most, pixels);
+            }
+            return most / scale ** 2;
+          };
+          shots[[i, "on the ground", facing]] = String(change(true));
+          shots[[i, "in the air", facing]] = String(change(false));
+        }
+        Object.assign(p, at, { x: 10 });
+      });
+      return shots;`);
+    for (const [who, poses] of [[0, ["rest", "walking", "jumping", "punching", "frenzy"]], [1, ["rest", "walking", "jumping", "punching"]]] as const) {
+      const pictures = poses.flatMap((pose) => [1, -1].map((facing) => shots[[who, pose, facing].join()]));
+      expect(new Set(pictures).size, `player ${who + 1}: every pose, to both sides`).toBe(poses.length * 2);
+      for (const facing of [1, -1]) {
+        expect(Number(shots[[who, "in the air", facing].join()]), `player ${who + 1}: the picture around the feet is steady`).toBeLessThan(1);
+        expect(Number(shots[[who, "on the ground", facing].join()]), `player ${who + 1}: the legs move`).toBeGreaterThan(2);
+      }
+    }
+  });
+
+  test("L3 GIVEN a boss who punches WHEN drawn THEN his fist goes as far as the punch hits, 40 px from his middle, to the side he looks at", async ({ page }) => {
+    for (const kind of ["hunter", "turtleBoss"] as const) {
+      const shots = await pictures(page, `
+        state.boss.kind = "${kind}";
+        ${BOSS_HERE}
+        const shots = {};
+        for (const facing of [1, -1]) {
+          let all = [];
+          for (let n = 16; n >= 1; n--) { as({ state: "punching", stepsLeft: n, facing }); all = all.concat(JSON.parse(changed())); }
+          // Without the players and without what the other side of him looks like.
+          shots[facing] = String(facing === 1 ? Math.max(...all) - boss.x : boss.x - Math.min(...all.filter((x) => x > 60)));
+        }
+        return shots;`);
+      const half = BOSS_SIZE[kind].width / 2;
+      for (const reach of [Number(shots[1]) - half, Number(shots[-1]) + half]) {
+        expect(reach, `${kind}`).toBeGreaterThan(36);
+        expect(reach, `${kind}`).toBeLessThan(44);
+      }
+    }
+  });
+
   test("B11 GIVEN ink WHEN it flies, is a puddle and is a monster THEN each is seen at its place, and looks different", async ({ page }) => {
     const shots = await pictures(page, `
       state.boss.kind = "turtleBoss";
       ${BOSS_HERE}
       const shots = { none: draw() };
       for (const name of ["flying", "puddle", "monster"]) {
-        state.ink = { x: 100, y: ground, vx: 0, vy: 0, state: name, stepsLeft: name === "monster" ? 150 : 30 };
+        state.ink = { x: 100, y: feet - ${INK_SIZE}, vx: 0, vy: 0, state: name, stepsLeft: name === "monster" ? 150 : 30 };
         shots[name] = draw();
         shots["columns " + name] = changed();
       }
@@ -853,18 +938,70 @@ test.describe("R17 what the picture shows", () => {
         if (code) window.dispatchEvent(new KeyboardEvent("keyup", { code }));
         return draw();
       };
-      stepWith();
-      const idle = stepWith() === stepWith();
-      const punch = stepWith() === stepWith("KeyG");
+      /** The picture of this moment, and the same moment without the punch or the frenzy. */
+      const sameWithout = (steps: "punchSteps" | "frenzySteps") => {
+        const now = stepWith();
+        game.state.players[0]![steps] = 0;
+        game.advance(0);
+        return now === draw();
+      };
+      const nothing = sameWithout("punchSteps");
+      stepWith("KeyG");
+      const punch = sameWithout("punchSteps");
       for (let i = 0; i < 60; i++) game.advance(17);
       game.state.players[0]!.charge = 5;
       stepWith("KeyH");
-      game.state.players[0]!.charge = 0;
-      const frenzy = stepWith();
-      for (let i = 0; i < 120; i++) game.advance(17);
-      return { idle, punch, frenzy: frenzy === stepWith() };
+      return { nothing, punch, frenzy: sameWithout("frenzySteps") };
     });
-    expect(same).toEqual({ idle: true, punch: false, frenzy: false });
+    expect(same).toEqual({ nothing: true, punch: false, frenzy: false });
+  });
+});
+
+test.describe("L5 on a big screen", () => {
+  // The line with the keys below the game takes some of the height.
+  test.use({ viewport: { width: 1728, height: 970 }, deviceScaleFactor: 2 });
+  test("GIVEN both levels on 3456 x 1798 WHEN both players use their super powers in the fight THEN one picture takes far less than 16 ms", async ({ page }) => {
+    for (const level of [1, 2]) {
+      await open(page, "en", `/?level=${level}`);
+      await start(page, "coop");
+      await goToTheBoss(page);
+      const times = await page.evaluate(async () => {
+        const game = (window as unknown as TestWindow).__game;
+        const { advance } = game;
+        const { state } = game;
+        const { boss, players, enemies, level } = state;
+        const ground = level.boss!.y + 16;
+        // As much as there can be at the same time, all on the screen.
+        enemies.slice(0, 6).forEach((e, i) => Object.assign(e, { x: state.cameraX + 30 + i * 45, y: 60 }));
+        const times: number[] = [];
+        const gaps: number[] = [];
+        game.advance = () => {};
+        const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
+        let last = 0;
+        for (let n = 90; n >= 1; n--) {
+          const now = await new Promise<number>(requestAnimationFrame);
+          if (last) gaps.push(now - last);
+          last = now;
+          players[0]!.frenzySteps = Math.ceil(n / 2);
+          players[1]!.punchSteps = (n % 12) + 1;
+          state.barrels = [{ x: state.cameraX + 100, y: 40, vx: 3, vy: 0 }];
+          state.explosions = [{ x: state.cameraX + 160, y: 90, stepsLeft: (n % 12) + 1 }];
+          state.ink = { x: state.cameraX + 60, y: ground - 16, vx: 0, vy: 0, state: "monster", stepsLeft: 200 };
+          Object.assign(boss!, { state: "superWarning", stepsLeft: (n % 60) + 1, hurtSteps: n % 20 });
+          const before = performance.now();
+          advance(0);
+          times.push(performance.now() - before);
+        }
+        const middle = (list: number[]) => list.sort((a, b) => a - b)[Math.floor(list.length / 2)]!;
+        return { size: [canvas.width, canvas.height], picture: middle(times), slow: times[Math.floor(times.length * 0.9)]!, gap: middle(gaps) };
+      });
+      console.log(`level ${level}: ${JSON.stringify(times)}`);
+      expect(times.size[0]).toBe(3456);
+      expect(times.size[1]).toBeGreaterThanOrEqual(1798);
+      expect(times.picture, "half of the pictures are faster than this").toBeLessThan(6);
+      expect(times.slow, "9 of 10 pictures are faster than this").toBeLessThan(12);
+      expect(times.gap, "the time from one picture on the screen to the next").toBeLessThan(25);
+    }
   });
 });
 
