@@ -4,8 +4,24 @@ type Keys = Record<keyof PlayerInput, string>;
 
 // Physical keys (KeyboardEvent.code), so they stay in the same place on any keyboard layout.
 const PLAYER_KEYS: readonly Keys[] = [
-  { left: "KeyA", right: "KeyD", jump: "KeyW", run: "ShiftLeft", start: "Enter" },
-  { left: "ArrowLeft", right: "ArrowRight", jump: "ArrowUp", run: "ShiftRight", start: "Enter" },
+  {
+    left: "KeyA",
+    right: "KeyD",
+    jump: "KeyW",
+    gather: "KeyF",
+    punch: "KeyG",
+    superPower: "KeyH",
+    start: "Enter",
+  },
+  {
+    left: "ArrowLeft",
+    right: "ArrowRight",
+    jump: "ArrowUp",
+    gather: "Comma",
+    punch: "Period",
+    superPower: "Slash",
+    start: "Enter",
+  },
 ];
 const SCROLL_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
@@ -36,7 +52,9 @@ export function createKeyboard(target: EventTarget): InputSource {
     left: isDown(keys.left),
     right: isDown(keys.right),
     jump: isDown(keys.jump),
-    run: isDown(keys.run),
+    gather: isDown(keys.gather),
+    punch: isDown(keys.punch),
+    superPower: isDown(keys.superPower),
     start: isDown(keys.start),
   });
 

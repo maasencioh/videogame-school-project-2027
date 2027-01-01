@@ -1,29 +1,13 @@
+// Moving, mushrooms, pits, co-op and solo. Fruit, powers and lives have their own files.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ENEMY_SIZE, PLAYER_HEIGHT, PLAYER_WIDTH, VIEW_WIDTH, createGame, step } from "../src/core/game.ts";
+import { ENEMY_SIZE, FULL_CHARGE, MAX_LIVES, PLAYER_HEIGHT, PLAYER_WIDTH, VIEW_WIDTH, createGame, step } from "../src/core/game.ts";
 import { TILE, parseLevel } from "../src/core/level.ts";
 import { NO_INPUT } from "../src/core/ports.ts";
 import type { PlayerInput } from "../src/core/ports.ts";
-import { drawFrame, insideSolid, play } from "./harness.ts";
+import { centre, drawFrame, flat, fullyOnGround, insideSolid, near, play, putFruit, putMushroom, samePlace, trackSafeGround } from "./harness.ts";
 import type { Play } from "./harness.ts";
 
-/** Flat ground, with things standing on it at the given columns. */
-function flat(width: number, things: Record<number, string>): string {
-  const row = Array.from({ length: width }, (_, x) => things[x] ?? ".").join("");
-  return ["", "", "", row].map((r) => r.padEnd(width, ".")).join("\n") + "\n" + "#".repeat(width);
-}
-
-const centre = (x: number) => x + PLAYER_WIDTH / 2;
-const near = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
-const atStart = (g: Play, i: 0 | 1 = 0) => near(g.player(i).x, g.state.level.start.x, TILE) && near(g.player(i).y, g.state.level.start.y, TILE);
-
-/** Solid ground under every pixel of the player's feet. */
-const fullyOnGround = (g: Play, i: 0 | 1) => {
-  const p = g.player(i);
-  const row = Math.round((p.y + PLAYER_HEIGHT) / TILE);
-  return near(p.y + PLAYER_HEIGHT, row * TILE, 0.01) && [p.x, p.x + PLAYER_WIDTH - 0.01].every((x) => g.state.level.solid(Math.floor(x / TILE), row));
-};
-const samePlace = (g: Play) => g.player(0).x === g.player(1).x && g.player(0).y === g.player(1).y;
 /** The rule for player 2 at the start: next to player 1, same height, not on top of them, on safe ground. */
 const expectSideBySide = (g: Play) => {
   const gap = Math.abs(g.player(1).x - g.player(0).x);
@@ -61,25 +45,6 @@ describe("R1 move", () => {
     assert.equal(g.player(0).facing, -1);
   });
 
-  it("GIVEN the same time WHEN run is held too THEN the player gets further than walking, both ways", () => {
-    for (const way of ["left", "right"] as const) {
-      const distance = (run: boolean) => {
-        const g = play(flat(80, { 40: "P", 0: "F" })).settle();
-        const x = g.player(0).x;
-        g.hold(0, run ? [way, "run"] : [way], 60);
-        return Math.abs(g.player(0).x - x);
-      };
-      assert.ok(distance(true) > distance(false) * 1.2, `running ${way} should be clearly faster than walking`);
-    }
-  });
-
-  it("GIVEN only run is held WHEN time passes THEN the player stays where they are", () => {
-    const g = play(flat(40, { 10: "P", 38: "F" })).settle();
-    const x = g.player(0).x;
-    g.hold(0, "run", 30);
-    assert.equal(g.player(0).x, x);
-  });
-
   it("GIVEN no input for a player WHEN a step runs THEN that player just stands there", () => {
     const g = play(flat(40, { 10: "P", 38: "F" }), 2).settle();
     const { x } = g.player(1);
@@ -88,30 +53,28 @@ describe("R1 move", () => {
   });
 
   it("GIVEN a moving player WHEN the key is released THEN they come to a stop", () => {
-    const g = play(flat(80, { 10: "P", 78: "F" })).settle().hold(0, ["right", "run"], 60).wait(60);
+    const g = play(flat(80, { 10: "P", 78: "F" })).settle().hold(0, "right", 60).wait(60);
     const x = g.player(0).x;
     g.wait(30);
     assert.equal(g.player(0).x, x);
   });
 
-  for (const buttons of [["right"], ["right", "run"]] as const) {
-    it(`GIVEN a wall on the right WHEN ${buttons.join(" + ")} is held THEN the player stops against it`, () => {
-      const g = play("............\nP.....#....F\n############").settle();
-      g.hold(0, buttons, 180, () => g.expect(!insideSolid(g.state.level, g.player(0)), "inside the wall"));
-      g.expect(near(g.player(0).x + PLAYER_WIDTH, 6 * TILE, 1), "the player should touch the wall");
-    });
-  }
+  it("GIVEN a wall on the right WHEN right is held THEN the player stops against it", () => {
+    const g = play("............\nP.....#....F\n############").settle();
+    g.hold(0, "right", 180, () => g.expect(!insideSolid(g.state.level, g.player(0)), "inside the wall"));
+    g.expect(near(g.player(0).x + PLAYER_WIDTH, 6 * TILE, 1), "the player should touch the wall");
+  });
 
-  it("GIVEN a wall on the left WHEN left + run is held THEN the player stops against it", () => {
+  it("GIVEN a wall on the left WHEN left is held THEN the player stops against it", () => {
     const g = play("............\n...#......PF\n############").settle();
-    g.hold(0, ["left", "run"], 180);
+    g.hold(0, "left", 180);
     g.expect(near(g.player(0).x, 4 * TILE, 1), "the player should touch the wall");
   });
 
-  it("GIVEN the ends of the level WHEN running into them THEN the player stays inside", () => {
+  it("GIVEN the ends of the level WHEN walking into them THEN the player stays inside", () => {
     const g = play("..P...\n......\n######\n.F....").settle();
-    g.hold(0, ["left", "run"], 120).expect(near(g.player(0).x, 0, 1), "should stand at the left end");
-    g.hold(0, ["right", "run"], 120).expect(near(g.player(0).x + PLAYER_WIDTH, 6 * TILE, 1), "should stand at the right end");
+    g.hold(0, "left", 120).expect(near(g.player(0).x, 0, 1), "should stand at the left end");
+    g.hold(0, "right", 120).expect(near(g.player(0).x + PLAYER_WIDTH, 6 * TILE, 1), "should stand at the right end");
   });
 
   it("GIVEN a player in the air next to a wall WHEN pushing into it THEN they slide down and do not stick or enter it", () => {
@@ -121,7 +84,7 @@ describe("R1 move", () => {
   });
 });
 
-describe("R2 jump", () => {
+describe("R1 jump", () => {
   const room = () => play(`${"..........\n".repeat(10)}P........F\n##########`).settle();
 
   it("GIVEN a player on the ground WHEN jump is pressed THEN they rise and land where they stood", () => {
@@ -186,40 +149,7 @@ describe("R2 jump", () => {
   });
 });
 
-describe("R3 coins", () => {
-  it("GIVEN coins on the path WHEN touched THEN each one disappears and adds 1, the others stay", () => {
-    const g = play(flat(40, { 2: "P", 5: "o", 7: "o", 35: "o", 38: "F" })).settle();
-    assert.equal(g.state.score, 0);
-    g.press(0, "right").until("the first coin is taken", () => g.state.score === 1);
-    assert.deepEqual(g.state.coins.map((c) => c.x / TILE), [7, 35]);
-    g.until("the second coin is taken", () => g.state.score === 2);
-    assert.deepEqual(g.state.coins.map((c) => c.x / TILE), [35]);
-  });
-
-  it("GIVEN a coin over the player's head WHEN jumping THEN it is taken", () => {
-    const g = play("......\no.....\n......\nP....F\n######").settle();
-    g.wait(30).expect(g.state.score === 0, "the coin is out of reach from the ground");
-    g.hold(0, "jump", 30).expect(g.state.score === 1, "the jump should have taken the coin");
-  });
-
-  it("GIVEN two players WHEN each takes a coin THEN both count in one shared score", () => {
-    const g = play(flat(20, { 5: "o", 10: "P", 15: "o", 18: "F" }), 2).settle();
-    g.hold(0, "left", 120).expect(g.state.score === 1, "player 1 takes the left coin");
-    g.hold(1, "right", 120).expect(g.state.score === 2, "player 2 takes the right coin");
-  });
-
-  it("GIVEN two players WHEN both touch the same coin at once THEN it counts once", () => {
-    const g = play("o.....\n......\n......\n.P...F\n######", 2).settle();
-    g.press(0, "left").press(1, "left").until("both stand at the left end", () => g.state.players.every((p) => p.x === 0));
-    g.release(0, "left").release(1, "left").press(0, "jump").press(1, "jump").until("the coin is taken", () => g.state.score > 0, 60);
-    g.expect(samePlace(g), "both touched the coin in the same step");
-    g.wait(60);
-    assert.equal(g.state.score, 1);
-    assert.equal(g.state.coins.length, 0);
-  });
-});
-
-describe("R4 enemies", () => {
+describe("R5 mushrooms and touching enemies", () => {
   it("GIVEN an enemy between two walls WHEN time passes THEN it walks and turns round at both", () => {
     const g = play("P.........\n..........\n###.......\n###e...#.F\n##########");
     const xs: number[] = [];
@@ -260,7 +190,7 @@ describe("R4 enemies", () => {
       const y = g.player(0).y;
       g.wait(3).expect(g.player(0).y < y, "the player should be going up");
       g.expect(g.player(0).y > 2 * TILE, "the player should not be back at the start");
-      g.expect(g.state.score === 0, "only coins give points");
+      g.expect(g.player(0).lives === MAX_LIVES && g.player(0).charge === 0, "landing costs no life and gives no charge");
     });
   }
 
@@ -269,9 +199,9 @@ describe("R4 enemies", () => {
     const arena = (enemies: string) => play(`....................\n....................\n....................\nP.........${enemies.padEnd(9, ".")}F\n####################`).wait(1);
     const put = (g: Play, place: { x: number; feet: number; vy: number }) =>
       Object.assign(g.player(0), { x: place.x, y: place.feet - PLAYER_HEIGHT, vx: 0, vy: place.vy, onGround: false });
-    const hurt = (g: Play) => g.player(0).x < 3 * TILE;
+    const hurt = (g: Play) => g.player(0).lives < MAX_LIVES;
 
-    for (const buttons of [[], ["left"], ["right"], ["right", "run"], ["left", "run"]] as const) {
+    for (const buttons of [[], ["left"], ["right"]] as const) {
       it(`GIVEN two enemies 2 px apart WHEN the player lands on them from anywhere${buttons.length ? ` holding ${buttons.join(" + ")}` : ""} THEN the landing and the bounce never hurt`, () => {
         let drops = 0;
         for (let over = 4 - PLAYER_WIDTH; over <= TILE + ENEMY_SIZE - 4; over += 0.25) {
@@ -316,99 +246,111 @@ describe("R4 enemies", () => {
     }
   });
 
-  it("GIVEN an enemy WHEN the player walks into its side THEN the player is back at the start and the enemy stays", () => {
+  it("GIVEN a player with 5 lives WHEN they walk into the side of a mushroom THEN they have 4, stay near that place, and the mushroom stays", () => {
     const g = play(flat(40, { 2: "P", 12: "e", 38: "F" })).settle();
     let before = g.player(0).x;
-    g.press(0, "right").until("the player is thrown back", () => {
-      const back = g.player(0).x < before - TILE;
-      before = g.player(0).x;
-      return back;
+    g.press(0, "right").until("the player is hurt", () => g.player(0).lives < 5, 600, () => {
+      if (g.player(0).lives === 5) before = g.player(0).x;
     });
-    g.expect(atStart(g), "the player should be at the start");
-    g.expect(g.state.enemies.length === 1, "the enemy should still be there");
+    assert.equal(g.player(0).lives, 4);
+    g.expect(near(g.player(0).x, before, 2 * TILE), "the player should not be sent back to the start");
+    g.expect(g.state.enemies.length === 1, "the mushroom should still be there");
   });
 
-  it("GIVEN a player standing still WHEN an enemy walks into them THEN they respawn, from either side", () => {
-    for (const enemyAt of [4, 14]) {
-      // The player waits away from the start, so the respawn is visible. The start is on a shelf above.
-      const g = play(`P..................\n##.................\n...................\n...................\n${".".repeat(enemyAt)}e${".".repeat(17 - enemyAt)}F\n###################`).settle();
-      g.press(0, "right").until("the player is off the shelf", () => g.player(0).x > 7 * TILE || g.player(0).y > 3 * TILE);
-      g.release(0, "right");
-      g.until("the enemy hits the player", () => atStart(g) || g.state.enemies.length === 0, 1800);
-      g.expect(g.state.enemies.length === 1 && atStart(g), `enemy from column ${enemyAt}`);
+  it("GIVEN a player standing still WHEN a mushroom walks into them from either side THEN they lose one life", () => {
+    for (const mushroomAt of [4, 14]) {
+      const g = play(flat(20, { 9: "P", [mushroomAt]: "e", 18: "F" })).settle();
+      g.until("the mushroom touches the player", () => g.player(0).lives < 5, 1800);
+      g.expect(g.player(0).lives === 4 && g.state.enemies.length === 1, `mushroom from column ${mushroomAt}`);
     }
   });
 
-  it("GIVEN co-op WHEN one player is hit THEN only that player respawns, next to the partner", () => {
+  it("GIVEN co-op WHEN one player is hit THEN only that player loses a life", () => {
     const g = play(flat(20, { 2: "P", 12: "e", 18: "F" }), 2).settle();
-    let hit = false;
-    let last = g.player(1).x;
     const partner = g.player(0).x;
-    g.press(1, "right").until("player 2 is hit", () => {
-      hit = g.player(1).x < last - TILE;
-      last = g.player(1).x;
-      return hit;
-    });
-    g.expect(near(g.player(1).x, g.player(0).x, TILE), "player 2 should be next to player 1");
+    g.press(1, "right").until("player 2 is hit", () => g.player(1).lives < 5);
+    assert.deepEqual(g.state.players.map((p) => p.lives), [5, 4]);
     g.expect(near(g.player(0).x, partner, 0.01), "player 1 should not have moved");
   });
 });
 
-describe("R5 pits and respawn", () => {
-  it("GIVEN solo WHEN falling in a pit again and again THEN the player always starts again at the start and can move", () => {
+describe("R12 pits", () => {
+  /** Walk until a life is lost in a pit, and prove the rule: back in the same step, at rest, where they last stood with their whole width on ground. */
+  const fall = (g: Play, i: 0 | 1, way: "left" | "right") => {
+    const safe = trackSafeGround(g, i);
+    const { lives } = g.player(i);
+    let deepest = g.player(i).y;
+    g.press(i, way).until(`player ${i + 1} falls in the pit`, () => g.player(i).lives < lives, 600, () => {
+      if (g.player(i).lives === lives) safe.update();
+      deepest = Math.max(deepest, g.player(i).y);
+    });
+    g.release(i, way);
+    g.expect(deepest > safe.y + TILE / 2, "the life was lost by falling");
+    g.expect(g.player(i).lives === lives - 1, "a pit costs exactly one life");
+    if (g.player(i).lives === 0) return g;
+    g.expect(near(g.player(i).x, safe.x, 2) && near(g.player(i).y, safe.y, 0.01), `back at once at x=${safe.x} y=${safe.y}`);
+    g.expect(fullyOnGround(g, i), "the whole width is on solid ground");
+    g.expect(g.player(i).vx === 0 && near(g.player(i).vy, 0, 0.21), "no speed is left from before");
+    return g;
+  };
+
+  it("GIVEN a player with 5 lives WHEN falling again and again THEN each fall costs one, they come back on the last safe ground, and the fifth is the end", () => {
     const g = play("P......F\n##....##").settle();
-    for (let life = 0; life < 10; life++) {
-      g.press(0, "right").until("the player is in the pit", () => g.player(0).y > g.state.level.start.y + TILE / 2).release(0, "right");
-      g.until("the player is back at the start", () => atStart(g) && g.player(0).onGround, 300);
+    for (const left of [4, 3, 2, 1]) {
+      fall(g, 0, "right");
+      assert.equal(g.player(0).lives, left);
       assert.equal(g.state.status, "playing");
-      assert.equal(g.player(0).waiting, false);
+      g.wait(30).expect(g.player(0).onGround && g.player(0).lives === left, "they stand there and do not fall in again");
+    }
+    fall(g, 0, "right").wait(1);
+    assert.equal(g.player(0).lives, 0);
+    assert.equal(g.state.status, "lost");
+  });
+
+  it("GIVEN a place far from the start WHEN falling in a pit there THEN the player comes back near the pit, not at the start", () => {
+    const g = play(`P..........................F\n${"#".repeat(20)}..${"#".repeat(6)}`).settle();
+    fall(g, 0, "right").expect(g.player(0).x > 18 * TILE, "the edge of the pit is at column 20");
+  });
+
+  it("GIVEN a deep pit WHEN the player comes back THEN the speed of the fall is gone", () => {
+    const g = play(`P......F\n##....##\n${"........\n".repeat(20)}`).settle();
+    const { y } = g.player(0);
+    fall(g, 0, "right").wait(10).expect(g.player(0).y === y, "they stand still");
+  });
+
+  it("GIVEN a player who stands half over the edge WHEN they fall THEN they come back where their whole width was on the ground", () => {
+    for (let walk = 6; walk <= 24; walk++) {
+      const g = play("P......F\n##....##").settle();
+      const safe = trackSafeGround(g, 0);
+      // Stop near or on the edge, rest there, and then walk off.
+      g.hold(0, "right", walk, safe.update).wait(30, () => g.player(0).lives === 5 && safe.update());
+      if (g.player(0).lives < 5) continue;
+      g.press(0, "right").until("the player falls", () => g.player(0).lives < 5, 600, () => g.player(0).lives === 5 && safe.update()).release(0, "right");
+      g.expect(near(g.player(0).x, safe.x, 2) && fullyOnGround(g, 0), `after ${walk} steps: back at ${safe.x}`);
+      g.wait(60).expect(g.player(0).lives === 4, "they fell in again");
     }
   });
 
-  it("GIVEN a player who fell fast WHEN they respawn THEN the speed of the fall is gone", () => {
-    const g = play("P......F\n##....##\n........\n........\n........").settle();
-    g.press(0, "right").until("in the pit", () => g.player(0).y > 2 * TILE).release(0, "right");
-    g.until("the player is back at the start", () => atStart(g), 300);
-    g.expect(near(g.player(0).vx, 0, 0.01) && near(g.player(0).vy, 0, 1), "the player should be at rest");
+  it("GIVEN a jump over a pit that is too wide WHEN the player falls in THEN they come back on the side where they jumped", () => {
+    const g = play(`..............\n..............\n..............\nP............F\n###.......####`).settle();
+    g.press(0, "right").until("at the edge", () => g.player(0).x > 2 * TILE).press(0, "jump").until("the player falls in", () => g.player(0).lives < 5);
+    g.expect(g.player(0).x < 3 * TILE && fullyOnGround(g, 0), "back on the left side");
   });
-
-  /** Player 2 walks into the pit on the right while player 1 stays. */
-  const dropPlayer2 = (g: Play, check: () => void = () => {}) => {
-    g.press(1, "right").until("player 2 falls in the pit", () => g.player(1).y > g.player(0).y + TILE / 2, 600, check).release(1, "right");
-    return g.until("player 2 is back or waiting", () => g.player(1).waiting || near(g.player(1).y, g.player(0).y, TILE / 2), 300, check);
-  };
 
   it("GIVEN co-op and a partner at the edge of the pit WHEN one falls in THEN they come back on the safe side", () => {
     const g = play("...P....F\n#..######\n.........", 2).settle();
-    g.press(1, "left").until("player 2 falls in the pit", () => g.player(1).y > 2 * TILE).release(1, "left");
-    g.until("player 2 is back", () => near(g.player(1).y, g.player(0).y, TILE / 2), 300);
-    g.expect(near(g.player(1).x, g.player(0).x, TILE), "within one tile of the partner");
+    fall(g, 1, "left");
     g.wait(60, () => g.expect(near(g.player(1).y, g.player(0).y, 1), "player 2 should not fall in again"));
   });
 
-  it("GIVEN a partner anywhere on a small island WHEN one falls THEN they come back on full ground, or at the partner's own place", () => {
-    let beside = 0;
+  it("GIVEN small islands WHEN one falls THEN they come back on full ground, wherever the partner is", () => {
     for (const width of [1, 2, 3]) {
       for (let walk = 0; walk <= 20; walk++) {
         const g = play(`....P${".".repeat(width + 3)}F\n....${"#".repeat(width)}....#\n${".".repeat(width + 9)}`, 2).settle();
         g.hold(0, "right", walk).wait(30);
-        if (!g.player(0).onGround || g.player(0).y > TILE) continue; // player 1 walked off: another test
-        g.press(1, "left").until("player 2 falls", () => g.player(1).y > 2 * TILE).release(1, "left");
-        g.until("player 2 is back", () => g.player(1).y < TILE, 120);
-        g.expect(near(g.player(1).x, g.player(0).x, TILE), "within one tile of the partner");
-        g.expect(fullyOnGround(g, 1) || samePlace(g), "half over the pit, and not at the partner's own place");
-        if (!samePlace(g)) beside += 1;
-        g.wait(60).expect(near(g.player(1).y, g.player(0).y, 0.01), "player 2 fell again");
+        fall(g, 1, "left").wait(60).expect(g.player(1).lives === 4, "player 2 fell again");
       }
     }
-    assert.ok(beside > 5, "some of these islands have room beside the partner");
-  });
-
-  it("GIVEN co-op WHEN a running player falls in a pit THEN they come back standing still", () => {
-    const g = play(".....P.......F\n#######...####\n..............", 2).settle();
-    g.press(1, ["right", "run"]).until("player 2 falls in the pit", () => g.player(1).y > 2 * TILE);
-    g.until("player 2 is back", () => near(g.player(1).y, g.player(0).y, TILE / 2), 300);
-    g.expect(g.player(1).vx === 0 && g.player(1).vy === 0, "no speed is left from before");
   });
 
   for (const [where, level] of [
@@ -416,79 +358,203 @@ describe("R5 pits and respawn", () => {
     ["at the left end of the level", "P....F\n##..##"],
     ["with a wall on the left", ".#P...F\n.##..##"],
   ] as const) {
-    it(`GIVEN co-op and a partner on the ground ${where} WHEN one falls in a pit THEN they come back beside the partner`, () => {
+    it(`GIVEN co-op and a partner on the ground ${where} WHEN one falls in a pit THEN they come back at once and the partner does not move`, () => {
       const g = play(level, 2).settle();
       const partner = { x: g.player(0).x, y: g.player(0).y };
-      dropPlayer2(g);
-      g.expect(!g.player(1).waiting, "no waiting when the partner stands on the ground");
-      g.expect(near(g.player(1).x, g.player(0).x, TILE), "within one tile of the partner");
+      fall(g, 1, "right");
       g.expect(!insideSolid(g.state.level, g.player(1)), "never inside the ground");
-      g.expect(g.player(0).x === partner.x && g.player(0).y === partner.y, "the partner does not move");
+      g.expect(g.player(0).x === partner.x && g.player(0).y === partner.y && g.player(0).lives === 5, "nothing changes for the partner");
       g.wait(60).expect(g.player(1).onGround && near(g.player(1).y, partner.y, 1), "the player is safe and standing");
     });
   }
 
-  it("GIVEN a partner in a gap one tile wide WHEN the other falls in a pit THEN they come back in the gap, not in a wall", () => {
-    // Player 1 goes down in the slot at column 2, player 2 walks the other way into the pit.
-    const g = play("....P...F\n#.###..##\n#.###..##\n#####..##", 2).settle();
-    g.press(0, "left").until("player 1 is in the slot", () => g.player(0).y > 1.5 * TILE && g.player(0).onGround).release(0, "left");
-    g.press(1, "right").until("player 2 falls", () => g.player(1).y > 2.5 * TILE).release(1, "right");
-    g.until("player 2 is back", () => near(g.player(1).x, g.player(0).x, TILE), 300);
-    g.expect(!insideSolid(g.state.level, g.player(1)), "inside a wall");
-    g.wait(60).expect(!insideSolid(g.state.level, g.player(1)), "inside a wall");
-  });
-
-  /** A tall shaft keeps player 1 in the air for a long time while player 2 falls in the pit. */
-  const tall = `.....P....F\n######..###\n${"...........\n".repeat(3)}`;
-
-  it("GIVEN a partner in the air WHEN one falls in a pit THEN they wait, and come back beside the partner once they land", () => {
-    const g = play(tall, 2).settle();
-    const waiting = () => g.player(1).waiting;
-    g.press(1, "right").until("player 2 is falling", () => g.player(1).y > 2.5 * TILE).release(1, "right");
-    // Player 1 keeps jumping on the spot until player 2 is down, and lands after that.
-    g.until("player 2 waits", () => waiting(), 300, () => {
-      if (g.player(0).onGround) g.release(0, "jump");
-      else g.press(0, "jump");
-      if (g.player(0).onGround && !g.player(1).waiting) g.wait(1).press(0, "jump");
-    });
-    g.release(0, "jump");
-    g.until("player 1 lands", () => g.player(0).onGround, 300, () => {
-      if (!g.player(0).onGround) g.expect(waiting(), "player 2 should wait until player 1 lands");
-    });
-    g.wait(1).expect(!waiting(), "player 2 should be back");
-    g.expect(near(g.player(1).x, g.player(0).x, TILE), "beside the partner");
-    g.expect(!insideSolid(g.state.level, g.player(1)), "never inside the ground");
-  });
-
-  it("GIVEN a waiting player WHEN they press buttons THEN nothing moves, no coin is taken and nobody is hurt", () => {
-    const g = play(tall, 2).settle();
-    g.press(1, "right").until("player 2 is falling", () => g.player(1).y > 2.5 * TILE).release(1, "right");
-    g.until("player 2 waits", () => g.player(1).waiting, 300, () => {
-      if (g.player(0).onGround) g.release(0, "jump").wait(1).press(0, "jump");
-    });
-    const { x, y } = g.player(1);
-    g.press(1, ["left", "jump", "run"]);
-    while (!g.player(0).onGround && g.player(1).waiting) {
-      assert.deepEqual({ x: g.player(1).x, y: g.player(1).y }, { x, y });
-      g.wait(1);
+  it("GIVEN a partner who keeps jumping WHEN one falls in a pit THEN nobody waits for a landing: they are back in the same step", () => {
+    for (let delay = 0; delay < 48; delay += 4) {
+      const g = play(`${"...........\n".repeat(5)}.....P....F\n######..###\n${"...........\n".repeat(3)}`, 2).settle();
+      const safe = trackSafeGround(g, 1);
+      g.wait(delay).press(0, "jump").press(1, "right").until("player 2 falls", () => g.player(1).lives < 5, 300, () => {
+        if (g.player(1).lives === 5) safe.update();
+        if (g.player(0).onGround) g.release(0, "jump");
+        else g.press(0, "jump");
+      });
+      g.expect(near(g.player(1).x, safe.x, 2) && near(g.player(1).y, safe.y, 0.01), "back on their own last safe ground");
     }
-    g.expect(near(g.player(1).x, g.player(0).x, TILE), "back beside the partner");
   });
 
-  it("GIVEN both players fall at the same time WHEN they are down THEN both respawn at the start", () => {
+  it("GIVEN both players fall at the same time WHEN they are down THEN both come back on their own ground and pay one life each", () => {
     const g = play("P.....F\n##...##", 2).settle();
-    g.press(0, "right").press(1, "right").until("both fall", () => g.state.players.every((p) => p.y > TILE));
-    g.release(0, "right").release(1, "right");
-    g.until("both stand at the start", () => atStart(g, 0) && atStart(g, 1) && g.state.players.every((p) => p.onGround && !p.waiting), 300);
+    const safe = [trackSafeGround(g, 0), trackSafeGround(g, 1)] as const;
+    g.press(0, "right").press(1, "right").until("both have fallen", () => g.state.players.every((p) => p.lives < 5), 300, () => {
+      for (const i of [0, 1] as const) if (g.player(i).lives === 5) safe[i].update();
+      for (const i of [0, 1] as const) if (g.player(i).lives < 5) g.release(i, "right");
+    });
+    g.wait(30);
+    for (const i of [0, 1] as const) {
+      g.expect(g.player(i).lives === 4 && near(g.player(i).x, safe[i].x, 2), `player ${i + 1} is back on their own last safe ground`);
+      g.expect(g.player(i).onGround && fullyOnGround(g, i), `player ${i + 1} stands`);
+    }
   });
 
-  it("GIVEN one player waits WHEN the partner falls too THEN both respawn at the start", () => {
-    const g = play(`P......F\n##...###\n${"........\n".repeat(12)}`, 2).settle();
-    g.press(1, "right").wait(12).press(0, "right");
-    g.until("player 2 waits", () => g.player(1).waiting, 600);
-    g.expect(!g.player(0).onGround, "player 1 should still be falling");
-    g.release(0, "right").release(1, "right");
-    g.until("both stand at the start", () => atStart(g, 0) && atStart(g, 1) && g.state.players.every((p) => p.onGround && !p.waiting), 300);
+  it("GIVEN a player who never stood on ground WHEN they fall in a pit THEN it costs a life and they start at P again", () => {
+    const g = play("P.......\n........\n........\n.......F\n.####..#");
+    g.press(0, "left").until("the player falls in", () => g.player(0).lives < 5, 300);
+    g.expect(g.player(0).lives === 4 && near(g.player(0).x, 0, TILE) && g.player(0).y < 4 * TILE, "back at P");
+  });
+
+  describe("R12b a direction that is still held after the fall", () => {
+    /** Player `i` walks into the pit and keeps holding. The pit is on both sides of a small island, so walking on would be a new fall. */
+    const fallHolding = (way: "left" | "right", i: 0 | 1 = 0) => {
+      const g = play("......P.......F\n....#####...###\n...............", 2).settle();
+      return g.press(i, way).until("the player falls", () => g.player(i).lives === 4, 200);
+    };
+    const opposite = { left: "right", right: "left" } as const;
+    const looks = { left: -1, right: 1 } as const;
+    const stands = (g: Play, i: 0 | 1, steps: number) => {
+      const { x, y, facing } = g.player(i);
+      g.wait(steps, () => g.expect(g.player(i).x === x && g.player(i).y === y && g.player(i).facing === facing, "walks or turns by the held direction"));
+    };
+
+    for (const i of [0, 1] as const) {
+      for (const way of ["left", "right"] as const) {
+        it(`GIVEN player ${i + 1} falls holding ${way} WHEN they keep holding THEN they stand still and lose no more lives, until it is pressed again`, () => {
+          const g = fallHolding(way, i);
+          stands(g, i, 300);
+          assert.equal(g.player(i).lives, 4);
+          const { x } = g.player(i);
+          g.release(i, way).wait(1).press(i, way).wait(5);
+          g.expect((g.player(i).x - x) * looks[way] > 0, "released once, so it works again");
+        });
+
+        it(`GIVEN player ${i + 1} falls holding ${way} WHEN they press the other way THEN that works at once, and ${way} works again after it`, () => {
+          const g = fallHolding(way, i).wait(10);
+          const { x } = g.player(i);
+          g.release(i, way).press(i, opposite[way]).wait(1);
+          g.expect((g.player(i).x - x) * looks[way] < 0 && g.player(i).facing === looks[opposite[way]], "the first step already goes the other way");
+          g.wait(5).release(i, opposite[way]).press(i, way).wait(20);
+          assert.equal(g.player(i).facing, looks[way], "the direction was changed once, so it is free again");
+        });
+      }
+    }
+
+    it("GIVEN the held direction WHEN the other way is pressed as well THEN the other way works at once", () => {
+      const g = fallHolding("right").wait(10);
+      const { x } = g.player(0);
+      g.press(0, "left").wait(5).expect(g.player(0).x < x && g.player(0).facing === -1, "right does nothing, so left wins");
+    });
+
+    it("GIVEN right is held since the fall WHEN left is pressed and released THEN right still does nothing, until right itself is released", () => {
+      const g = fallHolding("right").hold(0, "left", 3).wait(30);
+      stands(g, 0, 60);
+      const { x } = g.player(0);
+      g.release(0, "right").wait(1).press(0, "right").wait(5).expect(g.player(0).x > x && g.player(0).facing === 1, "now right works");
+    });
+
+    it("GIVEN both directions are down at the moment of the fall WHEN one is released and pressed THEN only that one works", () => {
+      const g = play(`......P.......F\n....#####...###\n${"...............\n".repeat(8)}`, 2).settle();
+      g.press(0, "right").until("the player is falling", () => g.player(0).y > 3 * TILE).press(0, "left").until("the player is back", () => g.player(0).lives === 4);
+      stands(g, 0, 60);
+      const { x } = g.player(0);
+      g.release(0, "left").wait(1);
+      stands(g, 0, 10);
+      g.press(0, "left").wait(5).expect(g.player(0).x < x, "left works, right is still blocked");
+    });
+
+    it("GIVEN the held direction WHEN jump, gather, punch and super power are pressed THEN all work at once", () => {
+      const g = fallHolding("right").set(0, { charge: 5, lives: 5 });
+      const mushroom = (gap: number) => putMushroom(g, g.player(0).x + PLAYER_WIDTH + gap, g.player(0).y);
+      mushroom(2);
+      g.hold(0, "punch", 1);
+      assert.equal(g.state.enemies.length, 0, "punch");
+      mushroom(40);
+      g.hold(0, "superPower", 1);
+      assert.equal(g.state.enemies.length, 0, "super power");
+      assert.equal(g.player(0).charge, 0);
+      putFruit(g);
+      g.hold(0, "gather", 1);
+      assert.equal(g.player(0).charge, 1, "gather");
+      const { x, y } = g.player(0);
+      g.hold(0, "jump", 3).expect(g.player(0).y < y && g.player(0).x === x, "jump, straight up");
+    });
+
+    it("GIVEN nothing was held at the moment of the fall WHEN a direction is pressed after it THEN it works at once", () => {
+      const g = play(`......P.......F\n....#####...###\n${"...............\n".repeat(8)}`, 2).settle();
+      g.press(0, "right").until("the player is falling", () => g.player(0).y > 3 * TILE).release(0, "right");
+      g.until("the player is back", () => g.player(0).lives === 4);
+      const { x } = g.player(0);
+      g.press(0, "right").wait(5).expect(g.player(0).x > x, "nothing is blocked");
+    });
+
+    it("GIVEN a second fall WHEN the direction is held again THEN it is blocked again", () => {
+      const g = fallHolding("right").wait(5).release(0, "right").wait(1).press(0, "right");
+      g.until("the second fall", () => g.player(0).lives === 3, 200);
+      stands(g, 0, 120);
+      assert.equal(g.player(0).lives, 3);
+    });
+
+    it("GIVEN one player's direction is blocked WHEN the partner holds the same THEN the partner walks", () => {
+      const g = play(`......P${".".repeat(20)}F\n....#####...${"#".repeat(16)}`, 2).settle().set(1, { x: 14 * TILE });
+      g.press(0, "right").until("player 1 falls", () => g.player(0).lives === 4, 200);
+      const { x } = g.player(1);
+      g.press(1, "right").wait(20).expect(g.player(1).x > x + 5, "only player 1 waits for a fresh press");
+    });
+
+    it("GIVEN an out player who holds a direction WHEN fruit brings them back THEN they walk at once: the rule is for pits only", () => {
+      const g = play(flat(40, { 20: "P", 38: "F" }), 2).settle().set(1, { lives: 0 }).press(1, "right").wait(10);
+      putFruit(g);
+      g.hold(0, "gather", 1);
+      const { x } = g.player(1);
+      g.wait(10).expect(g.player(1).lives === 1 && g.player(1).x > x + 5, "the held direction counts");
+    });
+
+    it("GIVEN a player who went out in a pit holding a direction WHEN fruit brings them back THEN nothing is blocked either", () => {
+      const g = play("......P.......F\n....#####...###\n...............", 2).settle().set(1, { lives: 1 });
+      g.press(1, "right").until("player 2 is out", () => g.player(1).lives === 0, 200).wait(5);
+      putFruit(g);
+      g.hold(0, "gather", 1);
+      const { x } = g.player(1);
+      g.wait(4).expect(g.player(1).lives === 1 && g.player(1).x > x, "the held direction counts");
+    });
+  });
+
+  /**
+   * A very wide and deep pit at the left, the partner on the long ground at the right. Player 2 jumps in and keeps going right while the
+   * partner goes right too, so the place where player 2 stood drops out of reach of the screen.
+   */
+  const wide = (rows: number) => {
+    const ground = (row: string) => row.padEnd(70, "#");
+    return play([".".repeat(70), ".".repeat(70), `${".".repeat(20)}P${".".repeat(48)}F`, ground(`#####${".".repeat(10)}`), ...Array.from({ length: rows }, () => ground(`.....${".".repeat(10)}`))].join("\n"), 2).settle();
+  };
+
+  it("GIVEN co-op WHEN the last safe ground is just near enough or just too far for one screen THEN own ground, or beside the partner's last safe ground", () => {
+    const seen = { own: 0, partner: 0 };
+    for (let distance = VIEW_WIDTH - PLAYER_WIDTH - 110; distance <= VIEW_WIDTH - PLAYER_WIDTH; distance += 5) {
+      for (const jumping of [false, true]) {
+        const g = wide(10);
+        // Player 2 at the left edge of the pit, player 1 at the chosen distance.
+        const edge = 5 * TILE - PLAYER_WIDTH - 1;
+        g.set(1, { x: edge, y: g.player(0).y }).set(0, { x: edge + distance });
+        g.state.cameraX = Math.max(0, edge + (distance + PLAYER_WIDTH - VIEW_WIDTH) / 2); // R6 pulls back anybody who is off the screen
+        g.wait(2);
+        g.expect(fullyOnGround(g, 1) && near(g.player(1).x, edge, 0.01), "the start of the test");
+        const safe = [trackSafeGround(g, 0), trackSafeGround(g, 1)] as const;
+        g.press(0, "right").press(1, "right").until("player 2 falls in", () => g.player(1).lives < 5, 300, () => {
+          for (const i of [0, 1] as const) if (g.player(1).lives === 5) safe[i].update();
+          if (jumping && g.player(0).onGround) g.press(0, "jump");
+        });
+        const apart = Math.abs(g.player(0).x - safe[1].x);
+        g.expect(!insideSolid(g.state.level, g.player(1)) && fullyOnGround(g, 1), "on full ground, never in a wall");
+        for (const p of g.state.players) g.expect(p.x >= g.state.cameraX - 0.01 && p.x + PLAYER_WIDTH <= g.state.cameraX + VIEW_WIDTH + 0.01, `off the screen, ${apart}px apart`);
+        if (near(apart, VIEW_WIDTH - PLAYER_WIDTH, 3)) continue; // the last step of the partner decides
+        if (apart < VIEW_WIDTH - PLAYER_WIDTH) {
+          seen.own += 1;
+          g.expect(near(g.player(1).x, safe[1].x, 2), `${apart}px fits on the screen, so back at ${safe[1].x}`);
+        } else {
+          seen.partner += 1;
+          g.expect(near(g.player(1).x, safe[0].x, TILE + 2) && near(g.player(1).y, safe[0].y, 0.01), `${apart}px does not fit, so beside the partner's last safe ground at ${safe[0].x}`);
+        }
+      }
+    }
+    assert.ok(seen.own >= 5 && seen.partner >= 5, `both cases were tried: ${JSON.stringify(seen)}`);
   });
 });
 
@@ -527,17 +593,6 @@ describe("R6 co-op start", () => {
     const g = play(layouts["in the open"]);
     assert.equal(g.player(0).x, g.state.level.start.x);
   });
-
-  it("R5 GIVEN both fell in a pit WHEN they respawn at the start THEN they are side by side again", () => {
-    const g = play("P.......F\n###...###\n.........", 2);
-    expectSideBySide(g);
-    for (let life = 0; life < 3; life++) {
-      g.press(0, "right").press(1, "right").until("both are in the pit", () => g.state.players.every((p) => p.y > TILE || p.waiting), 600);
-      g.release(0, "right").release(1, "right");
-      g.until("both are back", () => g.state.players.every((p) => !p.waiting && p.y < TILE), 300);
-      expectSideBySide(g);
-    }
-  });
 });
 
 describe("R6 co-op", () => {
@@ -556,7 +611,7 @@ describe("R6 co-op", () => {
   });
 
   for (const [way, leader] of [["right", 0], ["right", 1], ["left", 0], ["left", 1]] as const) {
-    it(`GIVEN player ${leader + 1} runs ${way} alone WHEN they reach the screen edge THEN they are held until the other catches up`, () => {
+    it(`GIVEN player ${leader + 1} walks ${way} alone WHEN they reach the screen edge THEN they are held until the other catches up`, () => {
       const g = play(flat(100, { 50: "P", 98: "F" }), 2).settle();
       const other = (1 - leader) as 0 | 1;
       const visible = () => {
@@ -564,7 +619,7 @@ describe("R6 co-op", () => {
           g.expect(g.player(i).x >= g.state.cameraX - 1 && g.player(i).x + PLAYER_WIDTH <= g.state.cameraX + VIEW_WIDTH + 1, `player ${i + 1} left the screen`);
         }
       };
-      g.press(leader, [way, "run"]).wait(400, visible);
+      g.press(leader, way).wait(400, visible);
       const held = g.player(leader).x;
       g.wait(30, visible).expect(near(g.player(leader).x, held, 0.5), "the leader should be held");
       const distance = Math.abs(held - g.player(other).x);
@@ -579,7 +634,7 @@ describe("R6 co-op", () => {
     g.press(0, "right").until("player 1 reaches the flag", () => g.player(0).finished);
     assert.equal(g.state.status, "playing");
     const { x, y } = g.player(0);
-    g.press(0, ["jump", "run"]).wait(120, () => {
+    g.press(0, ["jump", "left", "gather", "punch", "superPower"]).wait(120, () => {
       g.expect(near(g.player(0).x, x, 0.01) && near(g.player(0).y, y, 0.01), "a finished player stays at the flag, whatever they press");
     });
     assert.equal(g.state.status, "playing");
@@ -597,6 +652,7 @@ describe("R6 co-op", () => {
       const e = g.state.enemies[0];
       if (e && Math.abs(e.x - g.player(0).x) < PLAYER_WIDTH / 2) touched = true;
       g.expect(g.player(0).finished && near(g.player(0).x, x, 0.01), "the finished player was moved");
+      g.expect(g.player(0).lives === MAX_LIVES, "the finished player was hurt");
     });
     g.expect(touched || g.state.enemies.length === 0, "the enemy should have walked through the flag");
     g.expect(g.state.enemies.length === 1, "a finished player does not remove enemies by standing there");
@@ -615,7 +671,7 @@ describe("R6 co-op", () => {
       jumpToTheFlag(g, 0);
       const { x, y } = g.player(0);
       g.expect(y < 3 * TILE, "the flag was taken in the air");
-      g.press(0, ["left", "jump", "run"]).wait(120, () => {
+      g.press(0, ["left", "jump"]).wait(120, () => {
         g.expect(g.player(0).x === x && g.player(0).y === y && g.player(0).finished, "player 1 should not move or fall");
       });
       g.expect(g.state.status === "playing", "player 2 is not there yet");
@@ -624,40 +680,19 @@ describe("R6 co-op", () => {
     });
   }
 
-  it("GIVEN a finished player held over a pit WHEN the partner falls in THEN the partner is back at once, at the held player's place", () => {
+  it("GIVEN a finished player held over a pit WHEN the partner falls in THEN the partner is back at once on their own ground, and the held one stays", () => {
     const g = flagInTheAir("####..##");
     jumpToTheFlag(g, 0);
     const { x, y } = g.player(0);
-    g.press(1, "right").until("player 2 is falling", () => g.player(1).y > 5 * TILE).release(1, "right");
-    g.until("player 2 is back", () => g.player(1).y < 5 * TILE, 120, () => g.expect(!g.player(1).waiting, "player 1 counts as standing, so nobody waits"));
-    g.expect(near(g.player(1).x, x, TILE) && near(g.player(1).y, y, TILE), "player 2 should be with player 1");
-    g.expect(g.player(0).x === x && g.player(0).y === y, "player 1 is still held");
-    g.wait(120).expect(!g.player(1).waiting && !insideSolid(g.state.level, g.player(1)), "player 2 is in play");
-  });
-
-  it("GIVEN a player who waits WHEN the jumping partner takes the flag in the air THEN the wait is over", () => {
-    const g = play("........\n.....F..\n........\n........\n..P.....\n.###..##\n........\n........\n........", 2).settle();
-    // Player 2 falls in the pit on the left just before player 1 jumps, so the wait starts during the jump.
-    g.press(1, "left").until("player 2 is falling", () => g.player(1).y > 4.5 * TILE).release(1, "left");
-    g.press(0, "right").until("player 1 is at the edge", () => g.player(0).x > 2.5 * TILE).press(0, "jump");
-    let waited = false;
-    g.until("player 1 takes the flag", () => g.player(0).finished, 120, () => (waited ||= g.player(1).waiting)).release(0, ["right", "jump"]);
-    g.expect(waited, "player 2 should have been waiting during the jump");
-    g.wait(1).expect(!g.player(1).waiting, "player 2 waits for a landing that never comes");
-  });
-
-  it("GIVEN a player who waits WHEN the partner is in the air far away THEN the camera follows the partner only", () => {
-    const row = (width: number, fill: string) => fill.repeat(width);
-    const g = play(`${row(40, ".")}P${row(58, ".")}F\n${row(47, "#")}...${row(50, "#")}\n${`${row(100, ".")}\n`.repeat(3)}`, 2).settle();
-    g.press(1, "right").until("player 2 is falling", () => g.player(1).y > 2.5 * TILE).release(1, "right");
-    g.until("player 2 waits", () => g.player(1).waiting, 300, () => {
-      if (g.player(0).onGround) g.release(0, "jump").wait(1).press(0, "jump");
-    });
-    g.expect(near(g.state.cameraX, centre(g.player(0).x) - VIEW_WIDTH / 2, 1), "player 1 should be in the middle of the screen");
+    const safe = trackSafeGround(g, 1);
+    g.press(1, "right").until("player 2 has fallen", () => g.player(1).lives < 5, 300, () => g.player(1).lives === 5 && safe.update()).release(1, "right");
+    g.expect(near(g.player(1).x, safe.x, 2) && near(g.player(1).y, safe.y, 0.01), "player 2 should be on the ground where they stood");
+    g.expect(g.player(0).x === x && g.player(0).y === y && g.player(0).lives === 5, "player 1 is still held and pays nothing");
+    g.wait(120).expect(g.player(1).lives === 4 && g.player(1).onGround, "player 2 is in play");
   });
 });
 
-describe("R7 solo", () => {
+describe("R16 solo", () => {
   it("GIVEN one player WHEN the game is made THEN there is one player, and two in co-op", () => {
     assert.equal(play(flat(10, { 1: "P", 8: "F" })).state.players.length, 1);
     assert.equal(play(flat(10, { 1: "P", 8: "F" }), 2).state.players.length, 2);
@@ -666,7 +701,7 @@ describe("R7 solo", () => {
   it("GIVEN a long level WHEN walking THEN the camera follows the player and stops at both ends", () => {
     const g = play(flat(100, { 1: "P", 99: "F" })).settle();
     assert.equal(g.state.cameraX, 0);
-    g.press(0, ["right", "run"]).until("the player is in the middle", () => g.player(0).x > 50 * TILE, 2400);
+    g.press(0, "right").until("the player is in the middle", () => g.player(0).x > 50 * TILE, 2400);
     g.expect(near(g.state.cameraX, centre(g.player(0).x) - VIEW_WIDTH / 2, TILE), "the player should be in the middle of the screen");
     g.until("the player wins", () => g.state.status === "won", 2400);
     g.expect(near(g.state.cameraX, 100 * TILE - VIEW_WIDTH, 0.01), "the camera stops at the end of the level");
@@ -688,22 +723,29 @@ describe("R7 solo", () => {
   });
 });
 
-describe("R12 repeatable", () => {
-  const text = "...........o.........................\n.....o..###......o...................\nP........e....#......e....o.........F\n##########..########################.\n";
+describe("R11 repeatable", () => {
+  const text = "...........o...............t.........\n.....o..###......o...................\nP........e....#......e....o.........F\n##########..########################.\n";
 
-  /** Fixed pseudo-random inputs, the same on every run. */
+  /** Fixed pseudo-random inputs for every button, the same on every run. */
   function script(seed: number, steps: number): PlayerInput[][] {
     let s = seed;
     const bit = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648;
     let held = [{ ...NO_INPUT }, { ...NO_INPUT }];
     return Array.from({ length: steps }, () => {
-      if (bit() < 0.15) held = held.map(() => ({ ...NO_INPUT, right: bit() < 0.7, left: bit() < 0.2, jump: bit() < 0.5, run: bit() < 0.5 }));
+      if (bit() < 0.15) held = held.map(() => ({ ...NO_INPUT, right: bit() < 0.7, left: bit() < 0.2, jump: bit() < 0.5, gather: bit() < 0.7, punch: bit() < 0.3, superPower: bit() < 0.3 }));
       return held;
     });
   }
 
-  function run(level: ReturnType<typeof parseLevel>, seed: number): string {
+  /** Full charges, so that both super powers are used. */
+  function chargedGame(level: ReturnType<typeof parseLevel>) {
     const state = createGame(level, 2);
+    for (const p of state.players) p.charge = FULL_CHARGE;
+    return state;
+  }
+
+  function run(level: ReturnType<typeof parseLevel>, seed: number): string {
+    const state = chargedGame(level);
     const frames = script(seed, 1500).map((inputs) => {
       step(state, inputs);
       return drawFrame(state);
@@ -713,26 +755,35 @@ describe("R12 repeatable", () => {
 
   it("GIVEN the same level and inputs WHEN played twice THEN every frame is the same, even on the same level object", () => {
     const level = parseLevel(text);
-    const coins = JSON.stringify(level.coins);
-    const enemies = JSON.stringify(level.enemies);
+    const fruits = JSON.stringify(level.fruits);
+    const enemies = JSON.stringify([level.enemies, level.flyingTurtles]);
     for (const seed of [1, 2, 3, 4, 5]) assert.equal(run(level, seed), run(level, seed));
-    assert.equal(JSON.stringify(level.coins), coins, "a game must not use up the level's coins");
-    assert.equal(JSON.stringify(level.enemies), enemies, "a game must not move the level's enemies");
+    assert.equal(JSON.stringify(level.fruits), fruits, "a game must not use up the level's fruit");
+    assert.equal(JSON.stringify([level.enemies, level.flyingTurtles]), enemies, "a game must not move the level's enemies");
   });
 
-  it("GIVEN random play WHEN checked on every step THEN no player is ever inside the ground or outside the level", () => {
+  it("GIVEN random play WHEN checked on every step THEN no player is ever inside the ground or outside the level, and lives and charge stay between 0 and 5", () => {
     const level = parseLevel(text);
+    let [barrels, lost, hurt] = [0, 0, 0];
     for (let seed = 10; seed < 40; seed++) {
-      const state = createGame(level, 2);
+      const state = chargedGame(level);
       for (const inputs of script(seed, 1500)) {
         step(state, inputs);
+        barrels += state.barrels.length;
         for (const p of state.players) {
-          if (p.waiting) continue;
+          assert.ok(Number.isInteger(p.lives) && p.lives >= 0 && p.lives <= 5, `seed ${seed}: ${p.lives} lives`);
+          assert.ok(Number.isInteger(p.charge) && p.charge >= 0 && p.charge <= 5, `seed ${seed}: charge ${p.charge}`);
+          assert.ok(p.safeSteps >= 0 && p.safeSteps <= 90, `seed ${seed}: safe for ${p.safeSteps}`);
+          if (p.lives < 5) hurt += 1;
+          if (p.lives === 0) continue;
           assert.ok(!insideSolid(level, p), `seed ${seed}: inside the ground\n${drawFrame(state)}`);
           assert.ok(Number.isFinite(p.x + p.y) && p.x >= 0 && p.x + PLAYER_WIDTH <= level.width * TILE, `seed ${seed}: outside\n${drawFrame(state)}`);
         }
       }
+      if (state.status === "lost") lost += 1;
+      assert.equal(state.status === "lost", state.players.every((p) => p.lives === 0), `seed ${seed}: lost only when everybody is out`);
     }
+    assert.ok(barrels > 0 && lost > 0 && hurt > 0, "the random games used barrels, hurt players and were lost at times");
   });
 
   it("GIVEN the clock and random numbers are taken away WHEN playing THEN the game does not miss them", (t) => {
@@ -743,7 +794,7 @@ describe("R12 repeatable", () => {
     t.mock.method(Date, "now", forbidden);
     t.mock.method(performance, "now", forbidden);
     const g = play(text, 2);
-    g.press(0, "right").press(1, ["right", "run"]).wait(300);
+    g.press(0, "right").press(1, ["right", "gather", "punch"]).set(1, { charge: FULL_CHARGE }).wait(100).press(1, "superPower").wait(200);
     assert.equal(g.state.tick, 300);
   });
 });

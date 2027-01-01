@@ -6,6 +6,11 @@ export interface Point {
   y: number;
 }
 
+export interface Fruit extends Point {
+  /** Counts as 2 fruits. */
+  special: boolean;
+}
+
 export interface Level {
   /** In tiles. */
   width: number;
@@ -13,23 +18,26 @@ export interface Level {
   height: number;
   /** True left and right of the level, false above and below it. */
   solid(tx: number, ty: number): boolean;
-  coins: readonly Point[];
+  fruits: readonly Fruit[];
+  /** The mushrooms. */
   enemies: readonly Point[];
+  flyingTurtles: readonly Point[];
   start: Point;
   flag: Point;
 }
 
 const isBlank = (line: string) => line.trim() === "";
 
-/** Reads a level drawn as text: # ground, o coin, e enemy, P start, F flag, space or . empty. */
+/** Reads a level drawn as text: # ground, o fruit, * special fruit, e mushroom, t flying turtle, P start, F flag, space or . empty. */
 export function parseLevel(text: string): Level {
   const lines = text.split(/\r?\n/);
   const first = lines.findIndex((line) => !isBlank(line));
   if (first === -1) throw new Error("The level is empty.");
   const rows = lines.slice(first, lines.findLastIndex((line) => !isBlank(line)) + 1);
 
-  const coins: Point[] = [];
+  const fruits: Fruit[] = [];
   const enemies: Point[] = [];
+  const flyingTurtles: Point[] = [];
   const starts: Point[] = [];
   const flags: Point[] = [];
 
@@ -42,10 +50,14 @@ export function parseLevel(text: string): Level {
         case " ":
           break;
         case "o":
-          coins.push(point);
+        case "*":
+          fruits.push({ ...point, special: char === "*" });
           break;
         case "e":
           enemies.push(point);
+          break;
+        case "t":
+          flyingTurtles.push(point);
           break;
         case "P":
           starts.push(point);
@@ -64,8 +76,9 @@ export function parseLevel(text: string): Level {
     width,
     height: rows.length,
     solid: (tx, ty) => tx < 0 || tx >= width || rows[ty]?.[tx] === "#",
-    coins,
+    fruits,
     enemies,
+    flyingTurtles,
     start: exactlyOne(starts, "P (start)"),
     flag: exactlyOne(flags, "F (flag)"),
   };

@@ -63,8 +63,10 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
       return {
         left: x < -STICK_THRESHOLD || down(LEFT),
         right: x > STICK_THRESHOLD || down(RIGHT),
-        jump: down(B | A),
-        run: down(Y | X),
+        jump: down(Y),
+        gather: down(A),
+        punch: down(B),
+        superPower: down(X),
         start: down(PLUS | MINUS),
       };
     }
@@ -74,8 +76,11 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
       return {
         left: y > STICK_THRESHOLD,
         right: y < -STICK_THRESHOLD,
-        jump: down(LEFT | DOWN),
-        run: down(UP | RIGHT),
+        // No Y, A, B, X here: the buttons in the same places do the same jobs.
+        jump: down(RIGHT),
+        gather: down(LEFT),
+        punch: down(UP),
+        superPower: down(DOWN),
         start: down(MINUS),
       };
     }
@@ -84,8 +89,10 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
       return {
         left: y < -STICK_THRESHOLD,
         right: y > STICK_THRESHOLD,
-        jump: down(A | X),
-        run: down(B | Y),
+        jump: down(Y),
+        gather: down(A),
+        punch: down(B),
+        superPower: down(X),
         start: down(PLUS),
       };
     }

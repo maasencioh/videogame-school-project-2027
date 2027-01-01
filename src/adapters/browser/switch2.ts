@@ -11,6 +11,7 @@ import {
   SERVICE,
   type ControllerModel,
 } from "./switch2Protocol.ts";
+import { TEXTS, type Texts } from "./texts.ts";
 
 type Slot = 0 | 1;
 const SLOTS: readonly Slot[] = [0, 1];
@@ -25,6 +26,24 @@ const SETUP_TIMEOUT_MS = 60_000;
 /** DOMException name: picker closed, or the device does not have the service we asked for. */
 const NOT_FOUND = "NotFoundError";
 
+type Problem =
+  | "tooManyControllers"
+  | "alreadyConnected"
+  | "stillConnecting"
+  | "listDidNotOpen"
+  | "wrongDevice"
+  | "couldNotConnect";
+
+/** The message is ready to show. The page uses the problem to show it again in another language. */
+export class ControllerError extends Error {
+  readonly problem: Problem;
+
+  constructor(texts: Texts, problem: Problem, cause?: unknown) {
+    super(texts[problem], { cause });
+    this.problem = problem;
+  }
+}
+
 interface Controller {
   device: BluetoothDevice;
   /** False while it is still connecting. */
@@ -35,28 +54,32 @@ interface Controller {
 }
 
 export interface Switch2 extends InputSource {
-  /** Null when the user closed the picker. Throws an Error with a message to show on the page. */
+  /** Null when the user closed the picker. Throws a ControllerError with a message to show on the page. */
   connect(): Promise<{ slot: Slot; model: ControllerModel } | null>;
 }
 
-export function createSwitch2(bluetooth: Bluetooth, onDisconnect: (slot: Slot) => void): Switch2 {
+export function createSwitch2(
+  bluetooth: Bluetooth,
+  onDisconnect: (slot: Slot) => void,
+  texts: () => Texts = () => TEXTS.en,
+): Switch2 {
   const controllers: (Controller | undefined)[] = [undefined, undefined];
 
   function lowestFreeSlot(): Slot {
     const slot = SLOTS.find((slot) => !controllers[slot]);
     if (slot === undefined) {
-      if (controllers.some((controller) => controller?.ready === false)) throw stillConnecting();
-      throw new Error("Two controllers are already connected. Turn one off before you connect another.");
+      const connecting = controllers.some((controller) => controller?.ready === false);
+      throw new ControllerError(texts(), connecting ? "stillConnecting" : "tooManyControllers");
     }
     return slot;
   }
 
   async function connect() {
     lowestFreeSlot(); // refuse a third controller before opening the picker
-    const device = await pickDevice(bluetooth);
+    const device = await pickDevice(bluetooth, texts);
     if (!device) return null;
     const known = controllers.find((controller) => controller?.device === device);
-    if (known) throw known.ready ? new Error("That controller is already connected.") : stillConnecting();
+    if (known) throw new ControllerError(texts(), known.ready ? "alreadyConnected" : "stillConnecting");
 
     // Take the slot before the next await, so two quick clicks cannot get the same one.
     const slot = lowestFreeSlot();
@@ -65,7 +88,7 @@ export function createSwitch2(bluetooth: Bluetooth, onDisconnect: (slot: Slot) =
 
     const timeout = setTimeout(() => device.gatt?.disconnect(), SETUP_TIMEOUT_MS);
     try {
-      const { model, command } = await setUp(controller);
+      const { model, command } = await setUp(controller, texts);
       controller.ready = true;
       const stopLight = keepLightOn(command, slot);
       device.addEventListener(
@@ -102,7 +125,7 @@ export function createSwitch2(bluetooth: Bluetooth, onDisconnect: (slot: Slot) =
   };
 }
 
-async function pickDevice(bluetooth: Bluetooth): Promise<BluetoothDevice | null> {
+async function pickDevice(bluetooth: Bluetooth, texts: () => Texts): Promise<BluetoothDevice | null> {
   try {
     // Filter by maker, not by name: a controller can show up without a name.
     return await bluetooth.requestDevice({
@@ -111,13 +134,11 @@ async function pickDevice(bluetooth: Bluetooth): Promise<BluetoothDevice | null>
     });
   } catch (error) {
     if (isNotFound(error)) return null;
-    throw new Error("The browser could not open the Bluetooth list. Check that Bluetooth is on and try again.", {
-      cause: error,
-    });
+    throw new ControllerError(texts(), "listDidNotOpen", error);
   }
 }
 
-async function setUp(controller: Controller) {
+async function setUp(controller: Controller, texts: () => Texts) {
   try {
     const server = await controller.device.gatt?.connect();
     const service = await server?.getPrimaryService(SERVICE);
@@ -138,10 +159,7 @@ async function setUp(controller: Controller) {
     await reports.startNotifications();
     return { model, command };
   } catch (error) {
-    const message = isNotFound(error)
-      ? "That is not a Switch 2 controller. Pick a Joy-Con 2 or a Pro Controller 2."
-      : "Could not connect to the controller. Hold its sync button until the lights flash and try again.";
-    throw new Error(message, { cause: error });
+    throw new ControllerError(texts(), isNotFound(error) ? "wrongDevice" : "couldNotConnect", error);
   }
 }
 
@@ -162,10 +180,6 @@ function keepLightOn(command: BluetoothRemoteGATTCharacteristic, slot: Slot): ()
   void write();
   const timer = setInterval(write, KEEP_ALIVE_MS);
   return () => clearInterval(timer);
-}
-
-function stillConnecting(): Error {
-  return new Error("The controller is still connecting. Hold its sync button again until the lights flash.");
 }
 
 function isNotFound(error: unknown): boolean {

@@ -6,13 +6,14 @@ const at = (tx: number, ty: number) => ({ x: tx * TILE, y: ty * TILE });
 
 describe("Level text", () => {
   it("GIVEN a level text WHEN parsed THEN every sign ends up where it was drawn", () => {
-    const level = parseLevel("P.o F\n.e.o.\n#####");
+    const level = parseLevel("P*o F\n.e.ot\n#####");
     assert.equal(level.width, 5);
     assert.equal(level.height, 3);
     assert.deepEqual(level.start, at(0, 0));
     assert.deepEqual(level.flag, at(4, 0));
-    assert.deepEqual([...level.coins], [at(2, 0), at(3, 1)]);
+    assert.deepEqual([...level.fruits], [{ ...at(1, 0), special: true }, { ...at(2, 0), special: false }, { ...at(3, 1), special: false }]);
     assert.deepEqual([...level.enemies], [at(1, 1)]);
+    assert.deepEqual([...level.flyingTurtles], [at(4, 1)]);
     assert.equal(level.solid(0, 2), true);
     assert.equal(level.solid(4, 2), true);
     for (let tx = 0; tx < 5; tx++) assert.equal(level.solid(tx, 0), false, `column ${tx} of the top row is not ground`);
