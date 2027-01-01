@@ -7,7 +7,7 @@ import type { PlayerInput } from "../src/core/ports.ts";
 import { LEFT_STICK, RIGHT_STICK, realReport, report, stick } from "./switch2Report.ts";
 
 const { decodeReport, playerLightCommand } = protocol;
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, run: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 const decode = (model: ControllerModel, bytes: Uint8Array) => decodeReport(model, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 
 // byte 4: Y01 X02 B04 A08 R40 ZR80   byte 5: MINUS01 PLUS02 HOME10 CAPTURE20   byte 6: DOWN01 UP02 RIGHT04 LEFT08 L40 ZL80
@@ -17,12 +17,12 @@ const DOWN = [0, 0, 0x01], UP = [0, 0, 0x02], RIGHT = [0, 0, 0x04], LEFT = [0, 0
 const ALL = { Y, X, B, A, R, ZR, MINUS, PLUS, HOME, CAPTURE, DOWN, UP, RIGHT, LEFT, L, ZL };
 
 const MAPPING: Record<ControllerModel, Partial<Record<keyof typeof ALL, keyof PlayerInput>>> = {
-  pro: { B: "jump", A: "jump", Y: "run", X: "run", PLUS: "start", MINUS: "start", LEFT: "left", RIGHT: "right" },
-  "joycon-left": { LEFT: "jump", DOWN: "jump", UP: "run", RIGHT: "run", MINUS: "start" },
-  "joycon-right": { A: "jump", X: "jump", B: "run", Y: "run", PLUS: "start" },
+  pro: { Y: "jump", A: "gather", B: "punch", X: "superPower", PLUS: "start", MINUS: "start", LEFT: "left", RIGHT: "right" },
+  "joycon-left": { RIGHT: "jump", LEFT: "gather", UP: "punch", DOWN: "superPower", MINUS: "start" },
+  "joycon-right": { Y: "jump", A: "gather", B: "punch", X: "superPower", PLUS: "start" },
 };
 
-describe("R9 controller reports", () => {
+describe("R1 controller reports", () => {
   it("GIVEN the protocol notes WHEN compared THEN the ids are the documented ones", () => {
     assert.equal(protocol.SERVICE, "ab7de9be-89fe-49ad-828f-118f09df7fd0");
     assert.equal(protocol.INPUT, "ab7de9be-89fe-49ad-828f-118f09df7fd2");
@@ -92,23 +92,23 @@ describe("R9 controller reports", () => {
   });
 
   it("GIVEN stick and buttons together WHEN decoded THEN all of them count", () => {
-    assert.deepEqual(decode("pro", report({ buttons: [0x0c, 0x02, 0], [LEFT_STICK]: stick(4000, 2048) })), input({ right: true, jump: true, start: true }));
+    assert.deepEqual(decode("pro", report({ buttons: [0x0d, 0x02, 0], [LEFT_STICK]: stick(4000, 2048) })), input({ right: true, jump: true, gather: true, punch: true, start: true }));
   });
 
   it("GIVEN a report inside a bigger buffer WHEN decoded THEN its own first byte is used", () => {
     const big = new Uint8Array(80).fill(0xff);
     big.set(report({ buttons: A }), 7);
-    assert.deepEqual(decodeReport("pro", new DataView(big.buffer, 7, 63)), input({ jump: true }));
+    assert.deepEqual(decodeReport("pro", new DataView(big.buffer, 7, 63)), input({ gather: true }));
   });
 
   // Recorded from real Joy-Cons 2. Stick positions are (x, y) with the Joy-Con upright; it is played sideways.
   type Real = { buttons?: readonly number[]; stick?: readonly [number, number] };
   const recorded: ["joycon-left" | "joycon-right", string, Real, Partial<PlayerInput>][] = [
     ["joycon-right", "nothing is touched", {}, {}],
-    ["joycon-right", "A is held", { buttons: [0x08, 0x00, 0x00, 0xe0] }, { jump: true }],
-    ["joycon-right", "X is held", { buttons: [0x02, 0x00, 0x00, 0xe0] }, { jump: true }],
-    ["joycon-right", "B is held", { buttons: [0x04, 0x00, 0x00, 0xe0] }, { run: true }],
-    ["joycon-right", "Y is held", { buttons: [0x01, 0x00, 0x00, 0xe0] }, { run: true }],
+    ["joycon-right", "A is held", { buttons: [0x08, 0x00, 0x00, 0xe0] }, { gather: true }],
+    ["joycon-right", "X is held", { buttons: [0x02, 0x00, 0x00, 0xe0] }, { superPower: true }],
+    ["joycon-right", "B is held", { buttons: [0x04, 0x00, 0x00, 0xe0] }, { punch: true }],
+    ["joycon-right", "Y is held", { buttons: [0x01, 0x00, 0x00, 0xe0] }, { jump: true }],
     ["joycon-right", "PLUS is held", { buttons: [0x00, 0x02, 0x00, 0xe0] }, { start: true }],
     ["joycon-right", "the stick is back at rest", { stick: [2105, 1917] }, {}],
     ["joycon-right", "the stick is pushed up", { stick: [2135, 2827] }, { right: true }],
@@ -120,10 +120,10 @@ describe("R9 controller reports", () => {
     ["joycon-right", "the stick is pushed down", { stick: [2110, 1238] }, { left: true }],
     ["joycon-right", "the stick is pushed sideways", { stick: [1200, 1886] }, {}],
     ["joycon-left", "nothing is touched", {}, {}],
-    ["joycon-left", "LEFT is held", { buttons: [0x00, 0x00, 0x08, 0xe0] }, { jump: true }],
-    ["joycon-left", "DOWN is held", { buttons: [0x00, 0x00, 0x01, 0xe0] }, { jump: true }],
-    ["joycon-left", "UP is held", { buttons: [0x00, 0x00, 0x02, 0xe0] }, { run: true }],
-    ["joycon-left", "RIGHT is held", { buttons: [0x00, 0x00, 0x04, 0xe0] }, { run: true }],
+    ["joycon-left", "LEFT is held", { buttons: [0x00, 0x00, 0x08, 0xe0] }, { gather: true }],
+    ["joycon-left", "DOWN is held", { buttons: [0x00, 0x00, 0x01, 0xe0] }, { superPower: true }],
+    ["joycon-left", "UP is held", { buttons: [0x00, 0x00, 0x02, 0xe0] }, { punch: true }],
+    ["joycon-left", "RIGHT is held", { buttons: [0x00, 0x00, 0x04, 0xe0] }, { jump: true }],
     ["joycon-left", "MINUS is held", { buttons: [0x00, 0x01, 0x00, 0xe0] }, { start: true }],
     ["joycon-left", "the stick is pushed down", { stick: [2034, 1175] }, { right: true }],
     ["joycon-left", "the stick is pushed down", { stick: [2034, 1386] }, { right: true }],

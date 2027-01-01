@@ -1,7 +1,9 @@
+// R7, R8, R10 and R13 are numbers of the first delivery (solo, start button and keys, lost controller, quick taps). Those rules still hold.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createGame, step } from "../src/core/game.ts";
 import { parseLevel } from "../src/core/level.ts";
-import { NO_INPUT } from "../src/core/ports.ts";
+import { NO_INPUT, mergeInputs } from "../src/core/ports.ts";
 import type { PlayerCount } from "../src/core/ports.ts";
 import { STEP_MS, createSession } from "../src/core/session.ts";
 import { ScriptedInput, TextRenderer, play } from "./harness.ts";
@@ -17,7 +19,7 @@ function setup(playerCount: PlayerCount = 1, sources = 1, text = LEVEL) {
 }
 
 const win = (players: PlayerCount = 1) => {
-  const g = play(WINNABLE, players).settle().press(0, "right");
+  const g = play(WINNABLE, players).settle().press(0, ["right", "gather"]);
   if (players === 2) g.press(1, "right");
   return g.until("the level is won", () => g.state.status === "won", 600);
 };
@@ -61,7 +63,7 @@ describe("Session: time", () => {
   });
 });
 
-describe("R8 and R9 all inputs together", () => {
+describe("R1 all inputs together", () => {
   it("GIVEN two input sources WHEN each holds another button THEN the player gets both", () => {
     const { session, inputs } = setup(1, 2);
     session.advance(STEP_MS);
@@ -71,6 +73,16 @@ describe("R8 and R9 all inputs together", () => {
     for (let i = 0; i < 5; i++) session.advance(STEP_MS);
     const p = session.state.players[0]!;
     assert.ok(p.vx > 0 && p.y < y, "the player should go right and up at once");
+  });
+
+  it("R1 GIVEN two sources WHEN one of them holds any button THEN it is down, and when neither does it is up", () => {
+    for (const button of Object.keys(NO_INPUT) as (keyof typeof NO_INPUT)[]) {
+      const held = { ...NO_INPUT, [button]: true };
+      assert.deepEqual(mergeInputs(held, NO_INPUT), held);
+      assert.deepEqual(mergeInputs(NO_INPUT, held), held);
+      assert.deepEqual(mergeInputs(held, held), held);
+    }
+    assert.deepEqual(mergeInputs(NO_INPUT, NO_INPUT), { ...NO_INPUT });
   });
 
   it("GIVEN two sources hold the same button WHEN one lets go THEN it is still held", () => {
@@ -152,14 +164,14 @@ describe("R8 start button: play again", () => {
   for (const players of [1, 2] as const) {
     it(`GIVEN ${players} player(s) won WHEN start is pressed THEN a fresh game begins`, () => {
       const g = win(players);
-      assert.equal(g.state.score, 1);
-      g.release(0, "right").release(1, "right").wait(10);
+      assert.equal(g.player(0).charge, 1);
+      g.release(0, ["right", "gather"]).release(1, "right").wait(10);
       assert.equal(g.state.status, "won");
       g.press(0, "start").wait(1);
       assert.equal(g.state.status, "playing");
       assert.equal(g.session.paused, false);
-      assert.equal(g.state.score, 0);
-      assert.equal(g.state.coins.length, 1, "the coin is back");
+      assert.ok(g.state.players.every((p) => p.charge === 0 && p.lives === 5));
+      assert.equal(g.state.fruits.length, 1, "the fruit is back");
       assert.ok(g.state.tick <= 1);
       assert.equal(g.state.players.length, players);
       for (const p of g.state.players) assert.ok(!p.finished && p.x < 32, "back at the start");
@@ -184,15 +196,49 @@ describe("R8 start button: play again", () => {
   });
 });
 
+describe("R19 the number of the level", () => {
+  it("GIVEN a level number WHEN a game is made THEN it is kept, and it is 1 when none is given", () => {
+    assert.equal(createGame(parseLevel(LEVEL), 1).levelNumber, 1);
+    for (const number of [1, 2]) {
+      const state = createGame(parseLevel(LEVEL), 2, number);
+      for (let i = 0; i < 10; i++) step(state, []);
+      assert.equal(state.levelNumber, number);
+    }
+  });
+
+  it("GIVEN a game that was won or lost WHEN start is pressed THEN it is still level 1", () => {
+    const won = win().release(0, "right").tap(0, "start");
+    assert.deepEqual([won.state.status, won.state.levelNumber], ["playing", 1]);
+    const lost = play(LEVEL).settle().set(0, { lives: 1, y: 2000, onGround: false }).wait(2);
+    assert.equal(lost.state.status, "lost");
+    lost.tap(0, "start");
+    assert.deepEqual([lost.state.status, lost.state.levelNumber], ["playing", 1]);
+  });
+});
+
 describe("R11 replaceable ports", () => {
-  it("GIVEN a text renderer WHEN the game runs THEN each frame can be read", () => {
+  it("GIVEN a text renderer WHEN the game runs THEN each frame can be read, with lives and charge", () => {
     const g = play("o.e.\nP..F\n####").wait(1);
     const lines = g.renderer.lastFrame.split("\n");
-    assert.match(lines[0]!, /tick 1 {2}score 0 {2}playing/);
+    assert.match(lines[0]!, /tick 1 {2}playing/);
     assert.equal(lines[1], "----");
     assert.equal(lines[2]![0], "o");
     assert.equal(lines[3], "1..F");
     assert.equal(lines[4], "####");
+    assert.match(lines[5]!, /player 1 \(rabbit\): lives=5 charge=0 .*on ground/);
+  });
+
+  it("GIVEN a barrel and an explosion WHEN a frame is drawn as text THEN both are in it", () => {
+    const g = play("......\n......\nP....F\n######").wait(1);
+    g.state.barrels.push({ x: 2 * 16, y: 0, vx: 0, vy: 0 });
+    g.state.explosions.push({ x: 4 * 16 + 8, y: 24, stepsLeft: 9 });
+    const lines = g.frame().split("\n");
+    assert.deepEqual(lines.slice(2, 4), ["..b...", "....x."]);
+  });
+
+  it("R23 GIVEN a normal and a special fruit WHEN a frame is drawn as text THEN they have the signs of the level text", () => {
+    const g = play("..o.*.\n......\nP....F\n######").wait(1);
+    assert.equal(g.frame().split("\n")[2], "..o.*.");
   });
 
   it("GIVEN a failed check WHEN the harness reports it THEN the message shows the frame", () => {
@@ -202,7 +248,7 @@ describe("R11 replaceable ports", () => {
   });
 
   it("GIVEN NO_INPUT WHEN somebody tries to change it THEN it stays all released", () => {
-    assert.deepEqual({ ...NO_INPUT }, { left: false, right: false, jump: false, run: false, start: false });
+    assert.deepEqual({ ...NO_INPUT }, { left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false });
     assert.ok(Object.isFrozen(NO_INPUT));
   });
 });

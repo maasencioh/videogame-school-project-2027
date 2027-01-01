@@ -38,7 +38,7 @@ export function createSession(opts: {
     const players = pollAll();
     const start = players.some((input) => input.start);
     if (start && !startHeld) {
-      if (state.status === "won") state = createGame(level, playerCount);
+      if (state.status !== "playing") state = createGame(level, playerCount);
       else paused = !paused;
     }
     startHeld = start;

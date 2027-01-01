@@ -6,13 +6,23 @@ export interface PlayerInput {
   left: boolean;
   right: boolean;
   jump: boolean;
-  run: boolean;
+  gather: boolean;
+  punch: boolean;
+  superPower: boolean;
   start: boolean;
 }
 
 export type PlayerCount = 1 | 2;
 
-export const NO_INPUT: PlayerInput = Object.freeze({ left: false, right: false, jump: false, run: false, start: false });
+export const NO_INPUT: PlayerInput = Object.freeze({
+  left: false,
+  right: false,
+  jump: false,
+  gather: false,
+  punch: false,
+  superPower: false,
+  start: false,
+});
 
 /** A button is down when it is down in either input. */
 export function mergeInputs(a: PlayerInput, b: PlayerInput): PlayerInput {
@@ -20,7 +30,9 @@ export function mergeInputs(a: PlayerInput, b: PlayerInput): PlayerInput {
     left: a.left || b.left,
     right: a.right || b.right,
     jump: a.jump || b.jump,
-    run: a.run || b.run,
+    gather: a.gather || b.gather,
+    punch: a.punch || b.punch,
+    superPower: a.superPower || b.superPower,
     start: a.start || b.start,
   };
 }

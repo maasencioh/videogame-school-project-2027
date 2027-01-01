@@ -1,16 +1,19 @@
+// R7, R8, R10 and R13 are numbers of the first delivery (solo, start button and keys, lost controller, quick taps). Those rules still hold.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { createSwitch2 } from "../src/adapters/browser/switch2.ts";
+import { TEXTS } from "../src/adapters/browser/texts.ts";
+import type { Language } from "../src/adapters/browser/texts.ts";
 import type { PlayerInput } from "../src/core/ports.ts";
 import { createFakeBluetooth } from "./fakeBluetooth.ts";
 import type { FailAt } from "./fakeBluetooth.ts";
 import { LEFT_STICK, report, stick } from "./switch2Report.ts";
 
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, run: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 const light = (mask: number) => [0x09, 0x91, 0x01, 0x07, 0, 0x08, 0, 0, mask, 0, 0, 0, 0, 0, 0, 0];
 const P1_LIGHT = light(0x01);
 const P2_LIGHT = light(0x03);
-const JUMP = report({ buttons: [0x04, 0, 0] }); // B on a Pro Controller 2
+const JUMP = report({ buttons: [0x01, 0, 0] }); // Y on a Pro Controller 2
 const REST = report();
 
 /** Let every pending promise finish. setImmediate is not one of the fake timers. */
@@ -50,7 +53,7 @@ const clearMessage = (about: RegExp) => (e: unknown) => {
 beforeEach(() => mock.timers.enable({ apis: ["setInterval", "setTimeout"] }));
 afterEach(() => mock.timers.reset());
 
-describe("R9 connecting", () => {
+describe("R1 controllers: connecting", () => {
   it("GIVEN no controller WHEN polled THEN nobody presses anything", () => {
     const { switch2 } = setup();
     assert.deepEqual(switch2.poll(1), [input()]);
@@ -80,9 +83,9 @@ describe("R9 connecting", () => {
     assert.equal(second.result?.slot, 1);
     assert.deepEqual(first.controller.log.writes[0], P1_LIGHT);
     assert.deepEqual(second.controller.log.writes[0], P2_LIGHT);
-    first.controller.send(report({ buttons: [0, 0, 0x08] })); // LEFT = jump on the left Joy-Con
-    second.controller.send(report({ buttons: [0x01, 0, 0] })); // Y = run on the right Joy-Con
-    assert.deepEqual(switch2.poll(2), [input({ jump: true }), input({ run: true })]);
+    first.controller.send(report({ buttons: [0, 0, 0x04] })); // RIGHT = jump on the left Joy-Con
+    second.controller.send(report({ buttons: [0x04, 0, 0] })); // B = punch on the right Joy-Con
+    assert.deepEqual(switch2.poll(2), [input({ jump: true }), input({ punch: true })]);
   });
 
   it("GIVEN two controllers in solo WHEN either is used THEN both control player 1", async () => {
@@ -115,7 +118,7 @@ describe("R9 connecting", () => {
   });
 });
 
-describe("R9 refusing", () => {
+describe("R1 controllers: refusing", () => {
   it("GIVEN two controllers WHEN a third is connected THEN it is refused with a clear message and the two go on", async () => {
     const { fake, connect, switch2, dropped } = setup();
     const first = await connect("pro");
@@ -243,7 +246,7 @@ describe("R9 refusing", () => {
   }
 });
 
-describe("R9 two connects at the same time", () => {
+describe("R1 controllers: two connects at the same time", () => {
   const gate = () => {
     let openGate = () => {};
     const promise = new Promise<void>((resolve) => (openGate = resolve));
@@ -317,7 +320,7 @@ describe("R9 two connects at the same time", () => {
   });
 });
 
-describe("R9 keep-alive", () => {
+describe("R1 controllers: keep-alive", () => {
   it("GIVEN a connected controller WHEN time passes THEN its light is sent again every second", async () => {
     const { connect } = setup();
     const { controller } = await connect("pro");
@@ -367,7 +370,7 @@ describe("R10 disconnect", () => {
   it("GIVEN held buttons WHEN the controller drops THEN they are released, the game is told once, and the keep-alive stops", async () => {
     const { connect, switch2, dropped } = setup();
     const { controller } = await connect("pro");
-    controller.send(report({ buttons: [0x04, 0, 0x04] }));
+    controller.send(report({ buttons: [0x0f, 0, 0x04] }));
     controller.drop();
     assert.deepEqual(dropped, [0]);
     assert.deepEqual(switch2.poll(1), [input()]);
@@ -435,11 +438,13 @@ describe("R10 disconnect", () => {
   });
 });
 
-describe("R13 controller timing", () => {
+describe("R13 controllers: timing", () => {
   it("GIVEN a press and release between two polls WHEN polled THEN each counts for exactly one poll", async () => {
     const presses = {
-      jump: report({ buttons: [0x08, 0, 0] }),
-      run: report({ buttons: [0x01, 0, 0] }),
+      jump: report({ buttons: [0x01, 0, 0] }),
+      gather: report({ buttons: [0x08, 0, 0] }),
+      punch: report({ buttons: [0x04, 0, 0] }),
+      superPower: report({ buttons: [0x02, 0, 0] }),
       start: report({ buttons: [0, 0x02, 0] }),
       left: report({ [LEFT_STICK]: stick(0, 2048) }),
       right: report({ [LEFT_STICK]: stick(4095, 2048) }),
@@ -451,6 +456,94 @@ describe("R13 controller timing", () => {
       controller.send(REST);
       assert.deepEqual(switch2.poll(1), [input({ [button]: true })], `${button} was lost`);
       assert.deepEqual(switch2.poll(1), [input()], `${button} is stuck`);
+    }
+  });
+});
+
+describe("R21 controllers: errors in the language of the moment", () => {
+  const LANGUAGES = ["fr", "en", "es"] as const;
+  type ErrorText = "tooManyControllers" | "alreadyConnected" | "stillConnecting" | "listDidNotOpen" | "wrongDevice" | "couldNotConnect";
+
+  const speaking = () => {
+    const fake = createFakeBluetooth();
+    const now = { language: "en" as Language };
+    const switch2 = createSwitch2(fake.bluetooth as unknown as Bluetooth, () => {}, () => TEXTS[now.language]);
+    const pick = (...devices: (ReturnType<typeof fake.createDevice> | DOMException)[]) => fake.picks.push(...devices);
+    /** Connects and gives the message of the error. */
+    const failure = async () => {
+      const error = await switch2.connect().then(() => null, (e: unknown) => e);
+      assert.ok(error instanceof Error, "an Error is thrown");
+      return error.message;
+    };
+    return { fake, now, switch2, pick, failure };
+  };
+  type Setup = ReturnType<typeof speaking>;
+
+  const causes: Record<ErrorText, (s: Setup) => Promise<string>> = {
+    tooManyControllers: async ({ fake, switch2, pick, failure }) => {
+      pick(fake.createDevice("pro"), fake.createDevice("pro"), fake.createDevice("pro"));
+      await switch2.connect();
+      await switch2.connect();
+      return failure();
+    },
+    alreadyConnected: async ({ fake, switch2, pick, failure }) => {
+      const controller = fake.createDevice("pro");
+      pick(controller, controller);
+      await switch2.connect();
+      return failure();
+    },
+    stillConnecting: async ({ fake, switch2, pick, failure }) => {
+      const controller = fake.createDevice("pro", { gate: new Promise(() => {}) });
+      pick(controller, controller);
+      void switch2.connect().catch(() => {});
+      await flush();
+      return failure();
+    },
+    listDidNotOpen: ({ pick, failure }) => {
+      pick(new DOMException("Access to the feature is disallowed by permissions policy.", "SecurityError"));
+      return failure();
+    },
+    wrongDevice: ({ fake, pick, failure }) => {
+      pick(fake.createDevice("headphones"));
+      return failure();
+    },
+    couldNotConnect: ({ fake, pick, failure }) => {
+      pick(fake.createDevice("pro", { failAt: "connect" }));
+      return failure();
+    },
+  };
+
+  for (const [name, cause] of Object.entries(causes)) {
+    it(`GIVEN the error "${name}" WHEN it happens in each language THEN the message is in that language`, async () => {
+      const messages = new Set<string>();
+      for (const language of LANGUAGES) {
+        const s = speaking();
+        s.now.language = language;
+        const message = await cause(s);
+        assert.equal(message, TEXTS[language][name as ErrorText]);
+        messages.add(message);
+      }
+      assert.equal(messages.size, 3, "three different sentences");
+    });
+  }
+
+  it("GIVEN a controller that never answers WHEN 60 seconds pass THEN the message is in the language chosen in the meantime", async () => {
+    const { fake, now, pick, failure } = speaking();
+    pick(fake.createDevice("pro", { gate: new Promise(() => {}) }));
+    now.language = "fr";
+    const message = failure();
+    await flush();
+    now.language = "es";
+    await seconds(60);
+    assert.equal(await message, TEXTS.es.couldNotConnect);
+  });
+
+  it("GIVEN two errors WHEN the language changes in between THEN each is in the language of its own moment", async () => {
+    const { fake, now, pick, failure } = speaking();
+    for (const language of ["fr", "es", "en"] as const) {
+      now.language = language;
+      pick(fake.createDevice("headphones"));
+      assert.equal(await failure(), TEXTS[language].wrongDevice);
     }
   });
 });

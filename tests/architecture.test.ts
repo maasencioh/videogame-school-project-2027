@@ -56,11 +56,19 @@ describe("R11 portable core", () => {
     execFileSync(process.execPath, [tsc, "-p", config, "--noEmit"], { cwd: root, stdio: "pipe" });
   });
 
-  it("GIVEN the input adapters WHEN their imports are read THEN they use core only, never another adapter's players or the page", () => {
+  it("R17 GIVEN the game, its page and the README WHEN read THEN only neutral names are used, because the repository is public", () => {
+    const sources = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((f) => /\.\w+$/.test(f)).map((f) => join(root, "src", f));
+    assert.ok(sources.length > 8, "the source files were found");
+    for (const file of [...sources, join(root, "index.html"), join(root, "README.md"), join(root, "package.json")]) {
+      assert.doesNotMatch(readFileSync(file, "utf8"), /bunny|donkey|\bkong\b|\bdk\b|bowser|elmer|fudd|koopa|goomba|looney|warner|\bmario\b/i, relative(root, file));
+    }
+  });
+
+  it("GIVEN the input adapters WHEN their imports are read THEN they use core and the texts only, never another adapter's players or the page", () => {
     const adapters = join(root, "src", "adapters", "browser");
     for (const f of readdirSync(adapters)) {
       for (const name of imports(readFileSync(join(adapters, f), "utf8"))) {
-        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/switch2Protocol\.ts$)/, `${f} imports ${name}`);
+        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/(switch2Protocol|texts)\.ts$)/, `${f} imports ${name}`);
       }
     }
   });

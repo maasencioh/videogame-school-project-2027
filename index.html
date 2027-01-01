@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Our Platform Game</title>
+    <title></title>
     <link rel="icon" href="data:," />
     <style>
       * {
@@ -25,7 +25,7 @@
         display: flex;
         align-items: center;
         gap: 16px;
-        min-height: 56px;
+        min-height: 68px; /* room for two lines, so a long message does not move the game */
         padding: 8px 16px;
       }
       #controllers {
@@ -47,16 +47,18 @@
         inset: 0;
         overflow: auto;
         display: grid;
-        place-content: center;
+        place-content: safe center; /* safe: in a small window the top stays in reach */
         justify-items: center;
-        gap: 20px;
-        padding: 16px;
+        gap: 0.75em;
+        padding: 12px 16px;
         background: #8fd8ff;
         color: #2b2140;
+        /* 24px (18pt) in a full-size window. Smaller windows shrink it, so everything fits without scrolling. */
+        font-size: clamp(18px, min(1.4vw, 2.6vh), 24px);
       }
       h1 {
         margin: 0;
-        font-size: 48px;
+        font-size: 2.2em;
         line-height: 1.1;
         text-align: center;
       }
@@ -69,6 +71,7 @@
         font: inherit;
         font-weight: bold;
         cursor: pointer;
+        white-space: nowrap;
       }
       button:hover {
         background: #ffe066;
@@ -78,9 +81,22 @@
         outline-offset: 3px;
       }
       #menu button {
-        padding: 14px 28px;
-        font-size: 24px;
+        padding: 0.4em 1.2em;
+        font-size: 1.35em;
       }
+      #menu .languages button {
+        padding: 0.15em 0.9em;
+        font-size: 1.1em;
+        background: #fff;
+      }
+      #menu .languages button[aria-pressed="true"] {
+        background: #2b2140;
+        color: #fff;
+      }
+      #menu .languages button[aria-pressed="true"]::before {
+        content: "✓ " / "";
+      }
+      .languages,
       .buttons {
         display: flex;
         flex-wrap: wrap;
@@ -94,45 +110,81 @@
       }
       th,
       td {
-        padding: 6px 16px;
+        padding: 0.2em 0.9em;
         text-align: left;
+      }
+      #menu p {
+        margin: 0;
+        max-width: 48em;
+        text-align: center;
       }
     </style>
   </head>
   <body>
+    <!-- No texts here: data-text and data-label name a text in src/adapters/browser/texts.ts. -->
     <header>
-      <button id="connect" type="button">Connect controller</button>
+      <button id="connect" type="button" data-text="connect"></button>
       <p id="controllers" aria-live="polite"></p>
     </header>
     <main>
-      <canvas id="game" tabindex="-1" role="img" aria-label="The game"></canvas>
+      <canvas id="game" tabindex="-1" role="img" data-label="game"></canvas>
       <div id="menu">
-        <h1>Our Platform Game</h1>
+        <div class="languages" role="group" data-label="languages">
+          <button id="lang-fr" type="button" lang="fr">Français</button>
+          <button id="lang-en" type="button" lang="en">English</button>
+          <button id="lang-es" type="button" lang="es">Español</button>
+        </div>
+        <h1 data-text="title"></h1>
+        <p data-text="story"></p>
         <div class="buttons">
-          <button id="solo" type="button" autofocus>1 player</button>
-          <button id="coop" type="button">2 players</button>
+          <button id="solo" type="button" autofocus data-text="solo"></button>
+          <button id="coop" type="button" data-text="coop"></button>
         </div>
         <table>
           <tr>
-            <th scope="col">Keys</th>
-            <th scope="col">Walk</th>
-            <th scope="col">Jump</th>
-            <th scope="col">Run</th>
+            <td></td>
+            <th scope="col" data-text="move"></th>
+            <th scope="col" data-text="jump"></th>
+            <th scope="col" data-text="gather"></th>
+            <th scope="col" data-text="punch"></th>
+            <th scope="col" data-text="superPower"></th>
           </tr>
           <tr>
-            <th scope="row">Player 1 (fox)</th>
-            <td>A and D</td>
+            <th scope="row" data-text="player1"></th>
+            <td data-text="player1Move"></td>
             <td>W</td>
-            <td>Left Shift</td>
+            <td>F</td>
+            <td>G</td>
+            <td>H</td>
           </tr>
           <tr>
-            <th scope="row">Player 2 (robot)</th>
-            <td>← and →</td>
+            <th scope="row" data-text="player2"></th>
+            <td data-text="player2Move"></td>
             <td>↑</td>
-            <td>Right Shift</td>
+            <td data-text="firstKey"></td>
+            <td data-text="secondKey"></td>
+            <td data-text="thirdKey"></td>
+          </tr>
+          <tr>
+            <th scope="row" data-text="rightJoyCon"></th>
+            <td data-text="stick"></td>
+            <td>Y</td>
+            <td>A</td>
+            <td>B</td>
+            <td>X</td>
+          </tr>
+          <tr>
+            <th scope="row" data-text="leftJoyCon"></th>
+            <td data-text="stick"></td>
+            <td>▶</td>
+            <td>◀</td>
+            <td>▲</td>
+            <td>▼</td>
           </tr>
         </table>
-        <p style="margin: 0">Enter: pause. Get to the flag!</p>
+        <p data-text="fruitHint"></p>
+        <p data-text="friendHint"></p>
+        <p data-text="lastHint"></p>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>

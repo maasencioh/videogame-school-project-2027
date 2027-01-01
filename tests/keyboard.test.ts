@@ -1,9 +1,10 @@
+// R7, R8, R10 and R13 are numbers of the first delivery (solo, start button and keys, lost controller, quick taps). Those rules still hold.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createKeyboard } from "../src/adapters/browser/keyboard.ts";
 import type { PlayerInput } from "../src/core/ports.ts";
 
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, run: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 
 function setup() {
   const target = new EventTarget();
@@ -21,10 +22,10 @@ function setup() {
   };
 }
 
-const P1 = { KeyA: "left", KeyD: "right", KeyW: "jump", ShiftLeft: "run" } as const;
-const P2 = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "jump", ShiftRight: "run" } as const;
+const P1 = { KeyA: "left", KeyD: "right", KeyW: "jump", KeyF: "gather", KeyG: "punch", KeyH: "superPower" } as const;
+const P2 = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "jump", Comma: "gather", Period: "punch", Slash: "superPower" } as const;
 
-describe("R8 keyboard", () => {
+describe("R1 keyboard", () => {
   it("GIVEN no key WHEN polled THEN there is one empty input per player", () => {
     const { keyboard } = setup();
     assert.deepEqual(keyboard.poll(1), [input()]);
@@ -64,8 +65,11 @@ describe("R8 keyboard", () => {
 
   it("GIVEN several keys at once WHEN polled THEN both players get all of theirs", () => {
     const { keyboard, down } = setup();
-    for (const code of ["KeyD", "KeyW", "ShiftLeft", "ArrowLeft", "ArrowUp", "ShiftRight"]) down(code);
-    assert.deepEqual(keyboard.poll(2), [input({ right: true, jump: true, run: true }), input({ left: true, jump: true, run: true })]);
+    for (const code of ["KeyD", "KeyW", "KeyF", "KeyH", "ArrowLeft", "ArrowUp", "Comma", "Period"]) down(code);
+    assert.deepEqual(keyboard.poll(2), [
+      input({ right: true, jump: true, gather: true, superPower: true }),
+      input({ left: true, jump: true, gather: true, punch: true }),
+    ]);
   });
 
   it("GIVEN Enter WHEN pressed THEN start is reported in solo and in co-op", () => {
@@ -80,7 +84,7 @@ describe("R8 keyboard", () => {
 
   it("GIVEN held keys WHEN the window loses focus THEN every key is released", () => {
     const { keyboard, down, blur } = setup();
-    for (const code of ["KeyD", "KeyW", "ShiftLeft", "ArrowLeft", "ArrowUp", "ShiftRight", "Enter"]) down(code);
+    for (const code of [...Object.keys(P1), ...Object.keys(P2), "Enter"]) down(code);
     keyboard.poll(2);
     blur();
     assert.deepEqual(keyboard.poll(2), [input(), input()]);
@@ -104,14 +108,15 @@ describe("R8 keyboard", () => {
 
   it("GIVEN a key the game does not use WHEN pressed THEN nothing happens", () => {
     const { keyboard, down } = setup();
-    for (const code of ["KeyZ", "", "toString", "__proto__"]) down(code);
+    // Shift was the run button, which is gone. Keys are physical positions, so the character "," itself is no code.
+    for (const code of ["ShiftLeft", "ShiftRight", "KeyZ", "KeyM", ",", "", "toString", "__proto__"]) down(code);
     assert.deepEqual(keyboard.poll(2), [input(), input()]);
   });
 });
 
 describe("R13 keyboard timing", () => {
   it("GIVEN a key pressed and released between two polls WHEN polled THEN it counts for exactly one poll", () => {
-    const codes = { ...P1, Enter: "start" } as const;
+    const codes = { ...P1, ...P2, Enter: "start" } as const;
     for (const [code, button] of Object.entries(codes)) {
       const { keyboard, down, up } = setup();
       keyboard.poll(2);

@@ -1,5 +1,5 @@
 // The rules of the game. No clock, no randomness: same level + same inputs = same result.
-import { TILE, type Level, type Point } from "./level.ts";
+import { TILE, type Fruit, type Level, type Point } from "./level.ts";
 import { NO_INPUT, type PlayerCount, type PlayerInput } from "./ports.ts";
 
 /** Visible width in px. The visible height is the whole level. */
@@ -7,10 +7,29 @@ export const VIEW_WIDTH = 320;
 export const PLAYER_WIDTH = 12;
 export const PLAYER_HEIGHT = 14;
 export const ENEMY_SIZE = 14;
+/** Not bigger than a player, so a barrel always starts where the player fits: never inside a wall. */
+export const BARREL_SIZE = 12;
+
+/** At the start of a level, and never more. */
+export const MAX_LIVES = 5;
+/** Fruits needed for one super power. */
+export const FULL_CHARGE = 5;
+/** After losing a life or coming back, enemies cannot hurt the player for 1.5 s. */
+export const SAFE_STEPS = 90;
+/** How far a punch goes in front of the player's box. Long, so a child does not have to be exact. */
+export const PUNCH_REACH = 20;
+export const BLAST_RADIUS = 64;
+/** How far a flying turtle goes to each side of its start, and up and down from there. */
+export const FLY_RANGE = 40;
+export const FLY_WAVE = 8;
+
+/** How long the effects stay on screen. They only hit in their first step. */
+export const PUNCH_STEPS = 12;
+export const FRENZY_STEPS = 45;
+export const EXPLOSION_STEPS = 24;
 
 // Speeds are px per step (1/60 s). Keep them all under one TILE, so nothing can pass through a wall.
 const WALK_SPEED = 1.5;
-const RUN_SPEED = 2.5;
 const ACCELERATION = 0.2;
 const GRAVITY = 0.2;
 const MAX_FALL_SPEED = 6;
@@ -20,6 +39,13 @@ const JUMP_SPEED = 4.8;
 const SHORT_JUMP_SPEED = 2.5;
 const BOUNCE_SPEED = 3.5;
 const ENEMY_SPEED = 0.5;
+/** Steps for one time up and down. */
+const FLY_WAVE_STEPS = 120;
+/** A bit more than the wave needs, so a turtle that had to wait for a ceiling or floor catches up gently. */
+const FLY_RISE_SPEED = 0.6;
+/** A barrel lands about 6 tiles away on flat ground. */
+const BARREL_SPEED = 3;
+const BARREL_LIFT = 3;
 
 interface Body {
   x: number;
@@ -29,49 +55,86 @@ interface Body {
 }
 
 export interface Player extends Body {
+  character: "rabbit" | "gorilla";
+  /** 0 means out: not in play until the partner gathers a fruit. */
+  lives: number;
+  /** Fruits gathered for the super power. */
+  charge: number;
+  /** Steps left in which enemies cannot hurt the player. */
+  safeSteps: number;
   onGround: boolean;
   facing: 1 | -1;
   /** Reached the flag: held exactly there, counts as standing, cannot be hurt. */
   finished: boolean;
-  /** Out of play until the partner stands on the ground. */
-  waiting: boolean;
-  /** Jump was down in the last step, so holding it does not jump again. */
-  jumpHeld: boolean;
+  /** The last place where the whole width stood on the ground. */
+  safePlace: Point;
+  /** The buttons of the last step, so holding one does not jump, punch or use the super power again. */
+  held: PlayerInput;
+  /** Directions held during a fall into a pit. They do nothing until released, or the player walks straight back in. */
+  blocked: Pick<PlayerInput, "left" | "right">;
   /** Rising from a jump (not from a bounce), so letting go cuts it short. */
   jumping: boolean;
+  /** Steps left to draw the punch and the frenzy. */
+  punchSteps: number;
+  frenzySteps: number;
 }
 
-export type Enemy = Body;
+export interface Enemy extends Body {
+  kind: "mushroom" | "flyingTurtle";
+  /** Where it started. A flying turtle stays around this place. */
+  home: Point;
+}
+export type Barrel = Body;
+
+/** Only for drawing: the blast hits at once. x and y are the centre. */
+export interface Explosion extends Point {
+  stepsLeft: number;
+}
 
 export interface GameState {
   level: Level;
+  /** Shown on screen: 1 for the first level. */
+  levelNumber: number;
   players: Player[];
   enemies: Enemy[];
-  coins: Point[];
-  score: number;
+  fruits: Fruit[];
+  barrels: Barrel[];
+  explosions: Explosion[];
   cameraX: number;
-  status: "playing" | "won";
+  status: "playing" | "won" | "lost";
   /** Steps since the start. */
   tick: number;
 }
 
-export function createGame(level: Level, playerCount: PlayerCount): GameState {
+export function createGame(level: Level, playerCount: PlayerCount, levelNumber = 1): GameState {
   const state: GameState = {
     level,
+    levelNumber,
     players: Array.from({ length: playerCount }, (_, i) => ({
       ...startPlace(level, i),
       vx: 0,
       vy: 0,
+      character: i === 0 ? "rabbit" : "gorilla",
+      lives: MAX_LIVES,
+      charge: 0,
+      safeSteps: 0,
       onGround: false,
       facing: 1,
       finished: false,
-      waiting: false,
-      jumpHeld: false,
+      safePlace: startPlace(level, i),
+      held: NO_INPUT,
+      blocked: NO_INPUT,
       jumping: false,
+      punchSteps: 0,
+      frenzySteps: 0,
     })),
-    enemies: level.enemies.map((point) => ({ ...standingAt(point, ENEMY_SIZE), vx: -ENEMY_SPEED })),
-    coins: [...level.coins],
-    score: 0,
+    enemies: [
+      ...level.enemies.map((point) => createEnemy("mushroom", point)),
+      ...level.flyingTurtles.map((point) => createEnemy("flyingTurtle", point)),
+    ],
+    fruits: [...level.fruits],
+    barrels: [],
+    explosions: [],
     cameraX: 0,
     status: "playing",
     tick: 0,
@@ -80,27 +143,61 @@ export function createGame(level: Level, playerCount: PlayerCount): GameState {
   return state;
 }
 
-/** Runs exactly 1/60 s. Does nothing once the level is won. */
+function createEnemy(kind: Enemy["kind"], point: Point): Enemy {
+  const body = standingAt(point, ENEMY_SIZE);
+  return { ...body, vx: -ENEMY_SPEED, kind, home: { x: body.x, y: body.y } };
+}
+
+/** Runs exactly 1/60 s. Does nothing once the level is won or lost. */
 export function step(state: GameState, inputs: readonly PlayerInput[]): void {
-  if (state.status === "won") return;
+  if (state.status !== "playing") return;
   state.tick++;
+  fadeEffects(state);
   moveEnemies(state);
   state.players.forEach((player, i) => {
     const input = inputs[i] ?? NO_INPUT;
-    if (!player.waiting && !player.finished) {
+    if (isActive(player)) {
       movePlayer(state, player, input);
-      touchThings(state, player);
+      if (touches(player, state.level.flag, TILE)) {
+        Object.assign(player, { finished: true, onGround: true, vx: 0, vy: 0, safeSteps: 0 });
+      } else {
+        attack(state, player, input);
+      }
     }
-    player.jumpHeld = input.jump;
+    player.held = { ...input };
   });
-  respawnWaiting(state);
+  // Each rule below runs for all players before the next one, so it does not matter who is player 1.
+  moveBarrels(state);
+  touchEnemies(state);
+  fallIntoPits(state);
+  gatherFruit(state, inputs);
   moveCamera(state);
-  if (state.players.every((player) => player.finished)) state.status = "won";
+
+  const playersLeft = state.players.filter((player) => player.lives > 0);
+  if (playersLeft.length === 0) state.status = "lost";
+  else if (playersLeft.every((player) => player.finished)) state.status = "won";
+}
+
+function isActive(player: Player): boolean {
+  return player.lives > 0 && !player.finished;
+}
+
+function fadeEffects(state: GameState): void {
+  for (const player of state.players) {
+    player.punchSteps = Math.max(0, player.punchSteps - 1);
+    player.frenzySteps = Math.max(0, player.frenzySteps - 1);
+  }
+  for (const explosion of state.explosions) explosion.stepsLeft--;
+  state.explosions = state.explosions.filter((explosion) => explosion.stepsLeft > 0);
 }
 
 function moveEnemies(state: GameState): void {
   const { level } = state;
   for (const enemy of state.enemies) {
+    if (enemy.kind === "flyingTurtle") {
+      fly(state, enemy);
+      continue;
+    }
     const speed = enemy.vx;
     if (moveX(level, enemy, ENEMY_SIZE, ENEMY_SIZE)) enemy.vx = -speed;
     if (fall(level, enemy, ENEMY_SIZE, ENEMY_SIZE)) {
@@ -112,12 +209,28 @@ function moveEnemies(state: GameState): void {
   state.enemies = state.enemies.filter((enemy) => !isBelowLevel(level, enemy));
 }
 
-function movePlayer(state: GameState, player: Player, input: PlayerInput): void {
-  const direction = Number(input.right) - Number(input.left);
-  if (direction !== 0) player.facing = direction > 0 ? 1 : -1;
-  player.vx = approach(player.vx, direction * (input.run ? RUN_SPEED : WALK_SPEED), ACCELERATION);
+/** Left and right around its start, with a wave up and down. Turns at walls, and never enters the ground. */
+function fly({ level, tick }: GameState, turtle: Enemy): void {
+  const speed = turtle.vx;
+  const hitWall = moveX(level, turtle, ENEMY_SIZE, ENEMY_SIZE);
+  const distance = turtle.x - turtle.home.x;
+  const atTheEnd = Math.abs(distance) >= FLY_RANGE && distance * speed > 0;
+  turtle.x = clamp(turtle.x, turtle.home.x - FLY_RANGE, turtle.home.x + FLY_RANGE);
+  turtle.vx = hitWall || atTheEnd ? -speed : speed;
 
-  if (input.jump && !player.jumpHeld && player.onGround) {
+  const waveY = turtle.home.y - FLY_WAVE * Math.sin((tick / FLY_WAVE_STEPS) * Math.PI * 2);
+  turtle.vy = clamp(waveY - turtle.y, -FLY_RISE_SPEED, FLY_RISE_SPEED);
+  if (hitsSolid(level, turtle.x, turtle.y + turtle.vy, ENEMY_SIZE, ENEMY_SIZE)) turtle.vy = 0;
+  turtle.y += turtle.vy;
+}
+
+function movePlayer(state: GameState, player: Player, input: PlayerInput): void {
+  player.blocked = { left: player.blocked.left && input.left, right: player.blocked.right && input.right };
+  const direction = Number(input.right && !player.blocked.right) - Number(input.left && !player.blocked.left);
+  if (direction !== 0) player.facing = direction > 0 ? 1 : -1;
+  player.vx = approach(player.vx, direction * WALK_SPEED, ACCELERATION);
+
+  if (input.jump && !player.held.jump && player.onGround) {
     player.vy = -JUMP_SPEED;
     player.jumping = true;
   } else if (player.jumping && !input.jump) {
@@ -130,65 +243,161 @@ function movePlayer(state: GameState, player: Player, input: PlayerInput): void 
   player.x = clamp(player.x, state.cameraX, state.cameraX + VIEW_WIDTH - PLAYER_WIDTH);
   player.onGround = fall(state.level, player, PLAYER_WIDTH, PLAYER_HEIGHT);
   if (player.vy >= 0) player.jumping = false;
+  if (player.onGround && isFullyOnGround(state.level, player)) player.safePlace = { x: player.x, y: player.y };
 }
 
-function touchThings(state: GameState, player: Player): void {
-  const coinsLeft = state.coins.filter((coin) => !touches(player, coin, TILE));
-  state.score += state.coins.length - coinsLeft.length;
-  state.coins = coinsLeft;
-
-  if (touches(player, state.level.flag, TILE)) {
-    Object.assign(player, { finished: true, onGround: true, vx: 0, vy: 0 });
-    return;
+/** The punch and the super power. Both work once per press. */
+function attack(state: GameState, player: Player, input: PlayerInput): void {
+  if (input.punch && !player.held.punch) {
+    player.punchSteps = PUNCH_STEPS;
+    // From the middle of the player, so an enemy that is already too close is also hit.
+    const fist = { x: player.facing > 0 ? player.x + PLAYER_WIDTH / 2 : player.x - PUNCH_REACH, y: player.y };
+    const width = PLAYER_WIDTH / 2 + PUNCH_REACH;
+    state.enemies = state.enemies.filter((enemy) => !overlap(fist, width, PLAYER_HEIGHT, enemy, ENEMY_SIZE));
   }
 
-  const falling = player.vy > 0;
-  const feet = player.y + PLAYER_HEIGHT;
-  for (const enemy of state.enemies.filter((enemy) => touches(player, enemy, ENEMY_SIZE))) {
-    if (feet >= enemy.y + ENEMY_SIZE / 2) {
-      player.waiting = true;
-    } else if (falling) {
-      state.enemies = state.enemies.filter((other) => other !== enemy);
-      player.vy = -BOUNCE_SPEED;
-    } // else rising with the feet above its middle, e.g. bouncing off the enemy next to it: no harm
+  if (input.superPower && !player.held.superPower && player.charge >= FULL_CHARGE) {
+    player.charge = 0;
+    if (player.character === "rabbit") {
+      player.frenzySteps = FRENZY_STEPS;
+      state.enemies = state.enemies.filter((enemy) => !isOnScreen(state, enemy));
+    } else {
+      state.barrels.push({ x: player.x, y: player.y, vx: player.facing * BARREL_SPEED, vy: -BARREL_LIFT });
+    }
   }
-
-  if (isBelowLevel(state.level, player)) player.waiting = true;
 }
 
-function respawnWaiting(state: GameState): void {
-  const { level, players } = state;
-  const partner = players.find((player) => !player.waiting);
-  if (partner && !partner.onGround) return;
-  players.forEach((player, i) => {
-    if (!player.waiting) return;
-    const place = partner ? beside(level, partner) : startPlace(level, i);
-    Object.assign(player, place, { vx: 0, vy: 0, onGround: partner !== undefined, jumping: false, waiting: false });
+/** Barrels fly in an arc. They explode on enemies and ground, and are gone when they fall into a pit. */
+function moveBarrels(state: GameState): void {
+  const { level } = state;
+  state.barrels = state.barrels.filter((barrel) => {
+    barrel.vy = Math.min(barrel.vy + GRAVITY, MAX_FALL_SPEED);
+    barrel.x += barrel.vx;
+    barrel.y += barrel.vy;
+    const hit =
+      hitsSolid(level, barrel.x, barrel.y, BARREL_SIZE, BARREL_SIZE) ||
+      state.enemies.some((enemy) => overlap(barrel, BARREL_SIZE, BARREL_SIZE, enemy, ENEMY_SIZE));
+    if (hit) explode(state, barrel.x + BARREL_SIZE / 2, barrel.y + BARREL_SIZE / 2);
+    return !hit && !isBelowLevel(level, barrel);
   });
+}
+
+/** Defeats every enemy that the blast reaches, even with only its edge. */
+function explode(state: GameState, x: number, y: number): void {
+  state.explosions.push({ x, y, stepsLeft: EXPLOSION_STEPS });
+  state.enemies = state.enemies.filter((enemy) => {
+    const nearestX = clamp(x, enemy.x, enemy.x + ENEMY_SIZE);
+    const nearestY = clamp(y, enemy.y, enemy.y + ENEMY_SIZE);
+    return Math.hypot(nearestX - x, nearestY - y) > BLAST_RADIUS;
+  });
+}
+
+function touchEnemies(state: GameState): void {
+  const players = state.players.filter(isActive);
+
+  // First all landings, so an enemy that one player lands on does not hurt the other in the same step.
+  const landedOn = new Set<Enemy>();
+  for (const player of players.filter((player) => player.vy > 0)) {
+    for (const enemy of state.enemies) {
+      if (!touches(player, enemy, ENEMY_SIZE) || hasLowFeet(player, enemy)) continue;
+      landedOn.add(enemy);
+      player.vy = -BOUNCE_SPEED;
+    }
+  }
+  state.enemies = state.enemies.filter((enemy) => !landedOn.has(enemy));
+
+  // Rising with the feet above its middle, e.g. bouncing off the enemy next to it, does no harm.
+  for (const player of players) {
+    if (player.safeSteps > 0) player.safeSteps--;
+    else if (state.enemies.some((enemy) => touches(player, enemy, ENEMY_SIZE) && hasLowFeet(player, enemy))) {
+      loseLife(player);
+    }
+  }
+}
+
+function hasLowFeet(player: Player, enemy: Enemy): boolean {
+  return player.y + PLAYER_HEIGHT >= enemy.y + ENEMY_SIZE / 2;
+}
+
+function fallIntoPits(state: GameState): void {
+  const { level, players } = state;
+  const fallen = players.filter((player) => isActive(player) && isBelowLevel(level, player));
+  fallen.forEach(loseLife); // all of them first, so nobody comes back beside a partner who is out
+  for (const player of fallen.filter(isActive)) {
+    const partner = players.find((other) => other !== player && other.lives > 0);
+    const fitsOnScreen = !partner || Math.abs(partner.x - player.safePlace.x) <= VIEW_WIDTH - PLAYER_WIDTH;
+    comeBack(player, fitsOnScreen ? player.safePlace : besideSafePlace(level, partner));
+    player.blocked = { left: player.held.left, right: player.held.right };
+  }
+}
+
+/** One fruit per step. A special one works twice. It stays when it cannot be used at all. */
+function gatherFruit(state: GameState, inputs: readonly PlayerInput[]): void {
+  // Who can gather is decided before anybody comes back.
+  const gatherers = state.players.filter((player, i) => isActive(player) && inputs[i]?.gather);
+  for (const player of gatherers) {
+    const fruit = state.fruits.find((fruit) => touches(player, fruit, TILE));
+    if (!fruit) continue;
+    const used = useFruit(state, player);
+    if (fruit.special) useFruit(state, player);
+    if (used) state.fruits = state.fruits.filter((other) => other !== fruit);
+  }
+}
+
+/** First it brings back the partner, then it heals, then it charges the super power. False when nothing needs it. */
+function useFruit(state: GameState, player: Player): boolean {
+  const partnerOut = state.players.find((other) => other.lives === 0);
+  if (partnerOut) {
+    partnerOut.lives = 1;
+    const place = player.onGround ? beside(state.level, player) : undefined;
+    comeBack(partnerOut, place ?? besideSafePlace(state.level, player));
+  } else if (player.lives < MAX_LIVES) player.lives++;
+  else if (player.charge < FULL_CHARGE) player.charge++;
+  else return false;
+  return true;
+}
+
+function loseLife(player: Player): void {
+  player.lives--;
+  player.safeSteps = SAFE_STEPS;
+}
+
+/** Puts a player back in play, standing still at this place. */
+function comeBack(player: Player, { x, y }: Point): void {
+  Object.assign(player, { x, y, vx: 0, vy: 0, onGround: true, jumping: false });
+  player.safePlace = { x, y };
+  player.safeSteps = SAFE_STEPS;
+  player.blocked = NO_INPUT;
 }
 
 /** Player 1 starts at P and player 2 beside it, so they do not hide each other. */
 function startPlace(level: Level, playerIndex: number): Point {
   const { x, y } = standingAt(level.start, PLAYER_HEIGHT);
-  return playerIndex === 0 ? { x, y } : beside(level, { x, y });
+  return (playerIndex > 0 && beside(level, { x, y })) || { x, y };
 }
 
-/** A free place fully on the ground next to the partner, or the partner's own place when there is none. */
-function beside(level: Level, partner: Point): Point {
-  const { y } = partner;
+/** Beside the last safe place of this player, or exactly there when there is no room beside it. */
+function besideSafePlace(level: Level, { safePlace }: Player): Point {
+  return beside(level, safePlace) ?? safePlace;
+}
+
+/** A free place fully on the ground next to this one, if there is one. */
+function beside(level: Level, { x, y }: Point): Point | undefined {
+  return [x - PLAYER_WIDTH, x + PLAYER_WIDTH]
+    .map((x) => ({ x, y }))
+    .find((place) => !hitsSolid(level, place.x, y, PLAYER_WIDTH, PLAYER_HEIGHT) && isFullyOnGround(level, place));
+}
+
+/** Solid ground under both ends of a player who stands here. */
+function isFullyOnGround(level: Level, { x, y }: Point): boolean {
   const floor = lastTile(y, PLAYER_HEIGHT) + 1;
-  const x = [partner.x - PLAYER_WIDTH, partner.x + PLAYER_WIDTH].find(
-    (x) =>
-      !hitsSolid(level, x, y, PLAYER_WIDTH, PLAYER_HEIGHT) &&
-      level.solid(Math.floor(x / TILE), floor) &&
-      level.solid(lastTile(x, PLAYER_WIDTH), floor),
-  );
-  return { x: x ?? partner.x, y };
+  return level.solid(Math.floor(x / TILE), floor) && level.solid(lastTile(x, PLAYER_WIDTH), floor);
 }
 
-/** Centres the camera on the middle of the active players, without showing anything outside the level. */
+/** Centres the camera on the middle of the players who are not out, without showing anything outside the level. */
 function moveCamera(state: GameState): void {
-  const active = state.players.filter((player) => !player.waiting);
+  const active = state.players.filter((player) => player.lives > 0);
+  if (active.length === 0) return; // game over: stay where it happened
   const middle = active.reduce((sum, player) => sum + player.x + PLAYER_WIDTH / 2, 0) / active.length;
   state.cameraX = clamp(middle - VIEW_WIDTH / 2, 0, Math.max(0, state.level.width * TILE - VIEW_WIDTH));
 }
@@ -228,12 +437,16 @@ function lastTile(position: number, size: number): number {
 }
 
 function touches(player: Player, other: Point, size: number): boolean {
-  return (
-    player.x < other.x + size &&
-    player.x + PLAYER_WIDTH > other.x &&
-    player.y < other.y + size &&
-    player.y + PLAYER_HEIGHT > other.y
-  );
+  return overlap(player, PLAYER_WIDTH, PLAYER_HEIGHT, other, size);
+}
+
+/** Whether a box at a, and a square of this size at b, share some space. */
+function overlap(a: Point, width: number, height: number, b: Point, size: number): boolean {
+  return a.x < b.x + size && a.x + width > b.x && a.y < b.y + size && a.y + height > b.y;
+}
+
+function isOnScreen({ cameraX }: GameState, enemy: Enemy): boolean {
+  return enemy.x < cameraX + VIEW_WIDTH && enemy.x + ENEMY_SIZE > cameraX;
 }
 
 function isBelowLevel(level: Level, body: Body): boolean {
