@@ -38,7 +38,12 @@ export interface Texts {
   superReady: string;
   out: string;
   needsFruit: string;
+  hunter: string;
+  turtleBoss: string;
   won: string;
+  nextLevel: (levelNumber: number) => string;
+  gameWon: string;
+  gameWonStory: string;
   playAgain: string;
   gameOver: string;
   tryAgain: string;
@@ -89,13 +94,18 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3e touche après M",
     fruitHint: "Ramasse des fruits pour regagner des vies. Si tu as tes 5 vies, 5 fruits chargent ton super pouvoir.",
     friendHint: "Ton ami est K.O.\u202f? Ramasse un fruit et il revient\u202f!",
-    lastHint: "Tiens le Joy-Con à l’horizontale. Pour faire une pause\u202f: Entrée, + ou −. Va jusqu’au drapeau\u202f!",
+    lastHint: "Tiens le Joy-Con à l’horizontale. Pour faire une pause\u202f: Entrée, + ou −. Bats le chasseur, puis le chef des tortues\u202f!",
 
     level: (levelNumber) => `Niveau ${levelNumber}`,
     superReady: "SUPER\u202f!",
     out: "K.O.",
     needsFruit: "il faut un fruit",
+    hunter: "Le chasseur",
+    turtleBoss: "Le chef des tortues",
     won: "Bravo\u202f!",
+    nextLevel: (levelNumber) => `Prépare-toi\u202f: le niveau ${levelNumber} arrive\u202f!`,
+    gameWon: "Victoire\u202f!",
+    gameWonStory: "Les deux méchants sont battus et la forêt retrouve ses fruits.",
     playAgain: "Appuie sur Entrée, + ou − pour rejouer",
     gameOver: "Fin de la partie",
     tryAgain: "Appuie sur Entrée, + ou − pour réessayer",
@@ -149,13 +159,18 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3rd key right of M",
     fruitHint: "Gather fruit to get lives back. With all 5 lives, 5 fruits charge your super power.",
     friendHint: "Is your friend out? One fruit brings them back!",
-    lastHint: "Hold a Joy-Con sideways. To pause, press Enter, + or −. Get to the flag!",
+    lastHint: "Hold a Joy-Con sideways. To pause, press Enter, + or −. Beat the hunter, and then the turtle boss!",
 
     level: (levelNumber) => `Level ${levelNumber}`,
     superReady: "SUPER!",
     out: "OUT",
     needsFruit: "needs a fruit",
+    hunter: "The hunter",
+    turtleBoss: "The turtle boss",
     won: "You did it!",
+    nextLevel: (levelNumber) => `Get ready: level ${levelNumber} is coming!`,
+    gameWon: "Victory!",
+    gameWonStory: "Both bosses are beaten and the forest has its fruit back.",
     playAgain: "Press Enter, + or − to play again",
     gameOver: "Game over",
     tryAgain: "Press Enter, + or − to try again",
@@ -207,13 +222,18 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3.ª tecla tras la M",
     fruitHint: "Recoge fruta para recuperar vidas. Si tienes tus 5 vidas, 5 frutas cargan tu superpoder.",
     friendHint: "¿Tu amigo está fuera? ¡Recoge una fruta y volverá!",
-    lastHint: "Sujeta el Joy-Con en horizontal. Para hacer una pausa, pulsa Intro, + o −. ¡Llega a la bandera!",
+    lastHint: "Sujeta el Joy-Con en horizontal. Para hacer una pausa, pulsa Intro, + o −. ¡Vence al cazador y después al jefe tortuga!",
 
     level: (levelNumber) => `Nivel ${levelNumber}`,
     superReady: "¡SÚPER!",
     out: "FUERA",
     needsFruit: "necesita fruta",
+    hunter: "El cazador",
+    turtleBoss: "El jefe tortuga",
     won: "¡Muy bien!",
+    nextLevel: (levelNumber) => `¡Prepárate: llega el nivel ${levelNumber}!`,
+    gameWon: "¡Victoria!",
+    gameWonStory: "Los dos jefes están vencidos y el bosque ha recuperado su fruta.",
     playAgain: "Pulsa Intro, + o − para jugar otra vez",
     gameOver: "Fin de la partida",
     tryAgain: "Pulsa Intro, + o − para volver a intentarlo",

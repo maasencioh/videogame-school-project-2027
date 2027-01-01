@@ -5,8 +5,8 @@
 // It plugs a scripted InputSource and a text Renderer into the real session, so it also shows that the
 // keyboard, the controllers and the canvas can all be swapped for something else.
 import assert from "node:assert/strict";
-import { BARREL_SIZE, ENEMY_SIZE, PLAYER_HEIGHT, PLAYER_WIDTH, PUNCH_REACH, VIEW_WIDTH } from "../src/core/game.ts";
-import type { GameState, Player } from "../src/core/game.ts";
+import { AXE_REACH, BARREL_SIZE, BOSS_HEIGHT, BOSS_PUNCH_REACH, BOSS_WIDTH, ENEMY_SIZE, INK_SIZE, PLAYER_HEIGHT, PLAYER_WIDTH, PUNCH_REACH, VIEW_WIDTH } from "../src/core/game.ts";
+import type { Boss, GameState, Player } from "../src/core/game.ts";
 import { TILE, parseLevel } from "../src/core/level.ts";
 import type { Level, Point } from "../src/core/level.ts";
 import { NO_INPUT } from "../src/core/ports.ts";
@@ -19,7 +19,8 @@ type Buttons = Button | readonly Button[];
 export type PlayerIndex = 0 | 1;
 
 /**
- * One character per tile: # ground, o fruit, * special fruit, e mushroom, t flying turtle, b barrel, x explosion, F flag, 1 and 2 the players who are not out.
+ * One character per tile: # ground, o fruit, * special fruit, e mushroom, t flying turtle, b barrel, x explosion, F flag, H hunter, T turtle boss,
+ * i flying ink, ~ puddle of ink, M ink monster, 1 and 2 the players who are not out.
  * The top line marks the part of the level that is on screen.
  */
 export function drawFrame(state: GameState, paused = false): string {
@@ -34,7 +35,10 @@ export function drawFrame(state: GameState, paused = false): string {
     if (row && tx >= 0 && tx < row.length) row[tx] = mark;
   };
   const tile = { w: TILE, h: TILE };
-  put(level.flag.x, level.flag.y, tile, "F");
+  if (level.flag) put(level.flag.x, level.flag.y, tile, "F");
+  const { boss, ink } = state;
+  if (boss) put(boss.x, boss.y, { w: BOSS_WIDTH, h: BOSS_HEIGHT }, boss.kind === "hunter" ? "H" : "T");
+  if (ink) put(ink.x, ink.y, { w: INK_SIZE, h: INK_SIZE }, { flying: "i", puddle: "~", monster: "M" }[ink.state]);
   for (const fruit of state.fruits) put(fruit.x, fruit.y, tile, fruit.special ? "*" : "o");
   for (const enemy of state.enemies) put(enemy.x, enemy.y, { w: ENEMY_SIZE, h: ENEMY_SIZE }, enemy.kind === "flyingTurtle" ? "t" : "e");
   for (const blast of state.explosions) put(blast.x, blast.y, { w: 0, h: 0 }, "x");
@@ -55,19 +59,25 @@ export function drawFrame(state: GameState, paused = false): string {
     onScreen,
     ...grid.map((row) => row.join("")),
     ...state.players.map(describe),
+    ...(boss ? [`${boss.kind}: ${boss.state} for ${boss.stepsLeft} hits left=${boss.hitsLeft} x=${boss.x.toFixed(1)} y=${boss.y.toFixed(1)} safe for ${boss.safeSteps} lands at ${boss.landingX}`] : []),
+    ...(ink ? [`ink: ${ink.state} for ${ink.stepsLeft} x=${ink.x.toFixed(1)} y=${ink.y.toFixed(1)}`] : []),
   ].join("\n");
 }
 
-/** Renderer port that keeps the last frame as text. */
+/** Renderer port that shows the last frame as text. It is only written when somebody reads it, because that is slow. */
 export class TextRenderer implements Renderer {
   calls = 0;
-  lastFrame = "(nothing drawn yet)";
   lastPaused = false;
+  #lastState: GameState | undefined;
+
+  get lastFrame(): string {
+    return this.#lastState ? drawFrame(this.#lastState, this.lastPaused) : "(nothing drawn yet)";
+  }
 
   render(state: GameState, paused: boolean): void {
     this.calls += 1;
     this.lastPaused = paused;
-    this.lastFrame = drawFrame(state, paused);
+    this.#lastState = state;
   }
 }
 
@@ -93,8 +103,8 @@ export class Play {
   readonly renderer = new TextRenderer();
   readonly session: Session;
 
-  constructor(level: Level, playerCount: PlayerCount) {
-    this.session = createSession({ level, playerCount, inputs: [this.input], renderer: this.renderer });
+  constructor(levels: readonly Level[], playerCount: PlayerCount, startLevel = 1) {
+    this.session = createSession({ levels, startLevel, playerCount, inputs: [this.input], renderer: this.renderer });
   }
 
   get state(): GameState {
@@ -159,7 +169,7 @@ export class Play {
 
   /** Assert, and show the frame when it fails. */
   expect(condition: boolean, message: string): this {
-    assert.ok(condition, `${message}\n${this.frame()}`);
+    if (!condition) assert.fail(`${message}\n${this.frame()}`);
     return this;
   }
 
@@ -168,9 +178,18 @@ export class Play {
   }
 }
 
-export function play(level: string, playerCount: PlayerCount = 1): Play {
-  return new Play(parseLevel(level), playerCount);
+/** Plays one level, or several after each other. */
+export function play(levels: string | readonly string[], playerCount: PlayerCount = 1, startLevel = 1): Play {
+  return new Play([levels].flat().map(parseLevel), playerCount, startLevel);
 }
+
+export function bossOf(g: Play): Boss {
+  const { boss } = g.state;
+  assert.ok(boss, "there is no boss in this game");
+  return boss;
+}
+
+export const fighting = (boss: Boss | undefined): boss is Boss => !!boss && boss.state !== "waiting" && boss.state !== "defeated";
 
 /** True when a box of this size overlaps a solid tile. A player when no size is given. */
 export function insideSolid(level: Level, p: Point, width = PLAYER_WIDTH, height = PLAYER_HEIGHT): boolean {
@@ -227,10 +246,78 @@ export function trackSafeGround(g: Play, i: PlayerIndex): { x: number; y: number
   return last;
 }
 
-/** A player who walks right, jumps over walls and gaps, punches mushrooms and gathers everything they touch. */
+/** The arena of fight(): flat ground, the last 20 of 40 tiles. */
+export const ARENA = { left: 20 * TILE, middle: 30 * TILE, right: 40 * TILE, ground: 4 * TILE } as const;
+
+/** A level with this boss at the end. The players are at the start, far from the arena. */
+export const bossLevel = (kind: Boss["kind"]) => flat(40, { 1: "P", 36: kind === "hunter" ? "H" : "T" });
+
+/** Put a player at this place, at rest on the ground or `up` px above it. Call it on every step to keep them there. */
+export function putPlayer(g: Play, i: PlayerIndex, x: number, up = 0): Play {
+  return g.set(i, { x, y: ARENA.ground - PLAYER_HEIGHT - up, vx: 0, vy: 0, onGround: up === 0 });
+}
+
+/** The fight has just started, with the players in the middle of the arena. */
+export function fight(kind: Boss["kind"], playerCount: PlayerCount = 1): Play {
+  const g = play(bossLevel(kind), playerCount).settle();
+  g.state.cameraX = ARENA.left;
+  g.state.players.forEach((_, i) => putPlayer(g, i as PlayerIndex, ARENA.middle));
+  return g.until("the fight starts", () => fighting(g.state.boss), 5);
+}
+
+/** Put a player beside the boss, looking at him, `gap` px away. */
+export function besideBoss(g: Play, i: PlayerIndex, side: 1 | -1 = -1, gap = 4): Play {
+  const { x } = bossOf(g);
+  return putPlayer(g, i, side === 1 ? x + BOSS_WIDTH + gap : x - gap - PLAYER_WIDTH).set(i, { facing: side === 1 ? -1 : 1 });
+}
+
+/** One punch that counts, whatever happened before. */
+export function punchBoss(g: Play, i: PlayerIndex = 0): Play {
+  bossOf(g).safeSteps = 0;
+  return besideBoss(g, i).tap(i, "punch");
+}
+
+/** Put a player in the air just above this thing, falling on it. */
+export function dropOn(g: Play, i: PlayerIndex, thing: Point, width: number): Play {
+  return g.set(i, { x: thing.x + (width - PLAYER_WIDTH) / 2, y: thing.y - PLAYER_HEIGHT - 2, vx: 0, vy: 3, onGround: false });
+}
+
+/** What a careful player does in a fight: run from the mark, the punch and the ink, fetch fruit when it is needed, and punch in between. */
+function fightButtons(state: GameState, p: Player, boss: Boss): Button[] {
+  const me = centre(p.x);
+  const him = boss.x + BOSS_WIDTH / 2;
+  const middle = state.cameraX + VIEW_WIDTH / 2;
+  /** Away from this place, or past it when the edge of the screen is too near. */
+  const awayFrom = (x: number, distance: number): Button[] => {
+    const side = me < x ? -1 : 1;
+    const room = side === -1 ? x - state.cameraX : state.cameraX + VIEW_WIDTH - x;
+    if (room > distance + PLAYER_WIDTH) return [side === -1 ? "left" : "right", "gather"];
+    return [x < middle ? "right" : "left", "gather", "jump"];
+  };
+  const { ink } = state;
+  const inkCentre = ink ? ink.x + INK_SIZE / 2 : 0;
+  const inkReach = INK_SIZE / 2 + PLAYER_WIDTH;
+  if (ink && Math.abs(me - inkCentre) < inkReach) return awayFrom(inkCentre, inkReach);
+  if (boss.state === "jumping" && boss.landingX !== undefined && Math.abs(me - boss.landingX) < AXE_REACH + BOSS_WIDTH) return awayFrom(boss.landingX, AXE_REACH + BOSS_WIDTH);
+  const danger = BOSS_WIDTH / 2 + BOSS_PUNCH_REACH + PLAYER_WIDTH;
+  if ((boss.state === "punchWarning" || boss.state === "punching") && Math.abs(me - him) < danger) return awayFrom(him, danger);
+  const walkTo = (x: number): Button[] => {
+    const inkInTheWay = ink && (inkCentre - me) * (x - me) > 0 && Math.abs(inkCentre - me) < inkReach + TILE / 2 && Math.abs(x - me) > Math.abs(inkCentre - me);
+    return inkInTheWay ? ["gather"] : [x < me ? "left" : "right", "gather"];
+  };
+  const fruit = state.fruits.find((f) => f.x >= state.cameraX && f.y + TILE > p.y);
+  if (fruit && (p.lives <= 3 || state.players.some((other) => other.lives === 0))) return walkTo(fruit.x + TILE / 2);
+  const gap = Math.abs(me - him) - (BOSS_WIDTH + PLAYER_WIDTH) / 2;
+  if (gap > PUNCH_REACH - 6) return walkTo(him);
+  if ((him - me) * p.facing < 0) return walkTo(him);
+  return boss.safeSteps === 0 ? ["gather", "punch"] : ["gather"];
+}
+
+/** A player who walks right, jumps over walls and gaps, punches mushrooms, gathers everything they touch and fights the boss. */
 export function botButtons(state: GameState, index: PlayerIndex): Button[] {
   const p = state.players[index];
   if (!p || p.finished || p.lives === 0) return [];
+  if (fighting(state.boss)) return fightButtons(state, p, state.boss);
   if (!p.onGround) return p.vy < 0 ? ["right", "gather", "jump"] : ["right", "gather"];
   const { level } = state;
   const feet = Math.floor((p.y + PLAYER_HEIGHT - 1) / TILE);

@@ -7,6 +7,7 @@ import { parseLevel } from "./core/level.ts";
 import type { InputSource, PlayerCount } from "./core/ports.ts";
 import { createSession, type Session } from "./core/session.ts";
 import { level1 } from "./levels/level1.ts";
+import { level2 } from "./levels/level2.ts";
 
 declare global {
   interface Window {
@@ -32,7 +33,7 @@ const texts = () => TEXTS[language];
 /** What the line for the controllers says, in any language, so it can change language too. */
 let controllersMessage: (texts: Texts) => string = () => "";
 
-const level = parseLevel(level1);
+const levels = [level1, level2].map(parseLevel);
 const renderer = createCanvasRenderer(canvas, texts);
 let session: Session | undefined;
 
@@ -78,9 +79,15 @@ function tellAboutControllers(message: (texts: Texts) => string): void {
   controllersText.textContent = message(texts());
 }
 
+/** Only in dev mode, ?level=2 in the address starts there, to try things out. */
+function firstLevel(): number {
+  const wanted = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get("level")) : 1;
+  return levels[wanted - 1] ? wanted : 1;
+}
+
 function start(playerCount: PlayerCount): void {
   for (const source of inputs) source.poll(playerCount); // forget keys pressed on the start screen
-  session = createSession({ level, playerCount, inputs, renderer });
+  session = createSession({ levels, startLevel: firstLevel(), playerCount, inputs, renderer });
   if (import.meta.env.DEV) window.__game = session;
   menu.hidden = true;
   canvas.focus();

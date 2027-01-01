@@ -53,7 +53,7 @@ Each player uses half a controller (one joystick and four buttons).
 - A player with 0 lives is out until their partner brings them back with fruit.
 - The game is over when both players are out. A player who plays alone is out, and the game is over, at 0 lives.
 - After a game over, the players start the current level again, not the whole game.
-- After losing a life, a player cannot be hurt for 1.5 seconds.
+- After losing a life, a player cannot be hurt for 2.5 seconds.
 - Falling into a pit always costs 1 life. The player comes back on the last safe ground where they stood.
 - After a fall, the direction that the player was holding does nothing until they let go of it once. Otherwise, a child who keeps holding the stick walks straight back into the pit.
 - Both players start every level with 5 lives and no charge.
@@ -98,8 +98,20 @@ Level 1 has 22 fruits, and 3 of them are special. With 30 the game was too easy,
 - Hits from both players count toward the same boss total.
 - A super power counts as 3 hits on a boss.
 
+### Boss fights
+
+- The fight starts when the players reach the end of the level. From then on, the screen stays there until the boss is defeated.
+- Bosses walk towards the nearest player. When they are close, they punch.
+- A boss that was hit cannot be hit again for a moment, so the fight does not end in two seconds. A super power always counts.
+- Jumping on a boss counts as 1 hit. The player bounces off to the side, and the next jump counts only after standing on the ground again.
+- **Hunter's super attack:** he raises his axe and jumps slowly towards a player. A mark on the ground shows where he lands. Then the axe comes down. Players who are still there lose a life. After that his axe is stuck for a moment: the best time to punch him.
+- **Turtle boss's super attack:** he throws ink towards a player. It makes a puddle, and the ink monster grows out of it.
+- Everybody punches with the back arm: it crosses in front of the body, and the front arm stays at rest.
+
 ### Ink monster
 
+- Looks like a hungry plant made of ink. It is our own design, not a copy of a plant from another game.
+- It stays where it grew, and hurts on contact.
 - Appears during the Bowser Jr. fight, when he uses his super attack.
 - It cannot be defeated. Players must avoid it.
 - It disappears by itself after 5 seconds.
@@ -159,7 +171,7 @@ Sound, animated story scenes, saving progress, and online play.
 - **Given** a player has 5 lives, **when** a champignon or a flying turtle touches them, **then** they have 4 lives.
 - **Given** one player is out and the other has 1 life, **when** the second is hit, **then** the game is over.
 - **Given** the game is over in level 2, **when** the players start again, **then** they are at the start of level 2 with 5 lives each.
-- **Given** a player lost a life less than 1.5 seconds ago, **when** a champignon or a flying turtle touches them, **then** they lose nothing.
+- **Given** a player lost a life less than 2.5 seconds ago, **when** a champignon or a flying turtle touches them, **then** they lose nothing.
 - **Given** a player has 5 lives, **when** they fall into a pit, **then** they come back on the last safe ground with 4 lives.
 
 ### Powers

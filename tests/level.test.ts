@@ -75,6 +75,28 @@ describe("Level text", () => {
     });
   }
 
+  for (const [sign, kind] of [["H", "hunter"], ["T", "turtleBoss"]] as const) {
+    it(`B1 GIVEN the sign ${sign} WHEN parsed THEN the level ends with that boss and has no flag`, () => {
+      const level = parseLevel(`P..${sign}\n####`);
+      assert.deepEqual(level.boss, { kind, ...at(3, 0) });
+      assert.equal(level.flag, undefined);
+      assert.deepEqual([...level.enemies, ...level.flyingTurtles], []);
+    });
+  }
+
+  it("B1 GIVEN a level with a flag WHEN parsed THEN it has no boss", () => {
+    assert.equal(parseLevel("P.F\n###").boss, undefined);
+  });
+
+  for (const ends of ["...", "F.H", "F.T", "H.T", "H.H", "T.T", "FHT"]) {
+    it(`B1 GIVEN a level that ends with "${ends}" WHEN parsed THEN the error names the three signs, of which it needs exactly one`, () => {
+      assert.throws(
+        () => parseLevel(`P.${ends}\n#####`),
+        (e: Error) => ["F", "H", "T"].every((sign) => new RegExp(`\\b${sign}\\b`).test(e.message)) && /\b(one|1)\b/i.test(e.message),
+      );
+    });
+  }
+
   for (const [what, text] of [["empty text", ""], ["only blank lines", "\n   \n\n"]] as const) {
     it(`GIVEN ${what} WHEN parsed THEN the error says the level is empty`, () => {
       assert.throws(() => parseLevel(text), /empty/i);

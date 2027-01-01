@@ -5,8 +5,8 @@ import { createGame, step } from "../src/core/game.ts";
 import { parseLevel } from "../src/core/level.ts";
 import { NO_INPUT, mergeInputs } from "../src/core/ports.ts";
 import type { PlayerCount } from "../src/core/ports.ts";
-import { STEP_MS, createSession } from "../src/core/session.ts";
-import { ScriptedInput, TextRenderer, play } from "./harness.ts";
+import { LEVEL_WON_STEPS, STEP_MS, createSession } from "../src/core/session.ts";
+import { ScriptedInput, TextRenderer, flat, near, play } from "./harness.ts";
 
 const LEVEL = "..........\n..........\nP.o.......\n##########\n.........F";
 const WINNABLE = "..........\nP.o.F.....\n##########";
@@ -14,7 +14,7 @@ const WINNABLE = "..........\nP.o.F.....\n##########";
 function setup(playerCount: PlayerCount = 1, sources = 1, text = LEVEL) {
   const inputs = Array.from({ length: sources }, () => new ScriptedInput());
   const renderer = new TextRenderer();
-  const session = createSession({ level: parseLevel(text), playerCount, inputs, renderer });
+  const session = createSession({ levels: [parseLevel(text)], playerCount, inputs, renderer });
   return { session, inputs, renderer, input: inputs[0]! };
 }
 
@@ -213,6 +213,63 @@ describe("R19 the number of the level", () => {
     assert.equal(lost.state.status, "lost");
     lost.tap(0, "start");
     assert.deepEqual([lost.state.status, lost.state.levelNumber], ["playing", 1]);
+  });
+});
+
+describe("B7 from level to level", () => {
+  const BOSS_LEVEL = flat(40, { 1: "P", 36: "T" });
+  /** Level 1 of 2 is won, by players who lost lives and have a charge. */
+  const firstWon = (players: PlayerCount) => {
+    const g = play([WINNABLE, BOSS_LEVEL], players).settle().press(0, "right").press(1, "right");
+    for (const p of g.state.players) Object.assign(p, { lives: 2, charge: 3 });
+    assert.deepEqual([g.state.levelNumber, g.state.isLastLevel], [1, false]);
+    return g.until("level 1 is won", () => g.state.status === "won", 600).release(0, "right").release(1, "right");
+  };
+  const expectFreshLevel2 = (g: ReturnType<typeof play>, players: PlayerCount) => {
+    assert.deepEqual([g.state.levelNumber, g.state.isLastLevel, g.state.status, g.session.paused], [2, true, "playing", false]);
+    assert.deepEqual(g.state.players.map((p) => [p.lives, p.charge, p.finished]), Array.from({ length: players }, () => [5, 0, false]));
+    assert.equal(g.state.boss?.kind, "turtleBoss");
+  };
+
+  for (const players of [1, 2] as const) {
+    it(`B7 GIVEN ${players} player(s) won level 1 of 2 WHEN nobody presses anything THEN level 2 starts by itself after LEVEL_WON_STEPS, with 5 lives and no charge`, () => {
+      const g = firstWon(players);
+      let steps = 0;
+      g.until("level 2 starts", () => g.state.levelNumber === 2, LEVEL_WON_STEPS + 5, () => (steps += 1));
+      assert.ok(near(steps, LEVEL_WON_STEPS, 1), `after ${steps} steps`);
+      assert.ok(LEVEL_WON_STEPS >= 60 && LEVEL_WON_STEPS <= 600, "long enough to read, and short");
+      expectFreshLevel2(g, players);
+      assert.match(g.renderer.lastFrame, /playing/);
+    });
+
+    it(`B7 GIVEN ${players} player(s) won level 1 of 2 WHEN start is pressed THEN level 2 starts at once`, () => {
+      const g = firstWon(players).wait(5).press(players === 2 ? 1 : 0, "start").wait(1);
+      expectFreshLevel2(g, players);
+      g.wait(LEVEL_WON_STEPS + 10);
+      assert.deepEqual([g.state.levelNumber, g.session.paused], [2, false]);
+      assert.ok(g.state.tick >= LEVEL_WON_STEPS, "the wait of level 1 does not start level 2 again");
+    });
+  }
+
+  it("B7 GIVEN the last level is won WHEN time passes THEN the message stays, and start begins again at level 1", () => {
+    const g = play([BOSS_LEVEL, WINNABLE], 2, 2).settle().press(0, "right").press(1, "right");
+    assert.deepEqual([g.state.levelNumber, g.state.isLastLevel], [2, true]);
+    g.until("the last level is won", () => g.state.status === "won").release(0, "right").release(1, "right").wait(LEVEL_WON_STEPS * 3);
+    assert.deepEqual([g.state.levelNumber, g.state.status], [2, "won"]);
+    g.tap(0, "start");
+    assert.deepEqual([g.state.levelNumber, g.state.isLastLevel, g.state.status], [1, false, "playing"]);
+  });
+
+  it("B7 GIVEN a game over in level 2 WHEN start is pressed THEN level 2 starts again, and not before", () => {
+    const g = play([WINNABLE, BOSS_LEVEL], 2, 2).settle();
+    for (const i of [0, 1] as const) g.set(i, { lives: 1, charge: 2, y: 2000, onGround: false });
+    g.wait(2);
+    assert.equal(g.state.status, "lost");
+    g.wait(LEVEL_WON_STEPS * 2);
+    assert.equal(g.state.status, "lost", "nothing starts by itself after a game over");
+    g.tap(0, "start");
+    expectFreshLevel2(g, 2);
+    assert.equal(g.state.boss?.state, "waiting");
   });
 });
 
