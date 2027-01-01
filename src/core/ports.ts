@@ -5,6 +5,9 @@ import type { GameState } from "./game.ts";
 export interface PlayerInput {
   left: boolean;
   right: boolean;
+  /** Up and down only choose in menus. */
+  up: boolean;
+  down: boolean;
   jump: boolean;
   gather: boolean;
   punch: boolean;
@@ -17,6 +20,8 @@ export type PlayerCount = 1 | 2;
 export const NO_INPUT: PlayerInput = Object.freeze({
   left: false,
   right: false,
+  up: false,
+  down: false,
   jump: false,
   gather: false,
   punch: false,
@@ -29,6 +34,8 @@ export function mergeInputs(a: PlayerInput, b: PlayerInput): PlayerInput {
   return {
     left: a.left || b.left,
     right: a.right || b.right,
+    up: a.up || b.up,
+    down: a.down || b.down,
     jump: a.jump || b.jump,
     gather: a.gather || b.gather,
     punch: a.punch || b.punch,
@@ -38,10 +45,28 @@ export function mergeInputs(a: PlayerInput, b: PlayerInput): PlayerInput {
 }
 
 export interface InputSource {
-  /** Returns one input per player. Called once per game step. */
+  /** Returns one input per player. Called once per game step, and when something else than a button pauses the game. */
   poll(playerCount: PlayerCount): PlayerInput[];
 }
 
+/** What each player presses on all sources together. */
+export function pollAll(sources: readonly InputSource[], playerCount: PlayerCount): PlayerInput[] {
+  const polled = sources.map((source) => source.poll(playerCount));
+  return Array.from({ length: playerCount }, (_, i) =>
+    polled.reduce((all, players) => mergeInputs(all, players[i]), NO_INPUT),
+  );
+}
+
+export type MenuOption = { action: "continue" | "restart" | "startScreen" } | { action: "level"; level: number };
+
+export interface PauseMenu {
+  /** From top to bottom. */
+  options: readonly MenuOption[];
+  /** Index in options. */
+  selected: number;
+}
+
 export interface Renderer {
-  render(state: GameState, paused: boolean): void;
+  /** There is a menu when, and only when, the game is paused. */
+  render(state: GameState, paused: boolean, menu?: PauseMenu): void;
 }

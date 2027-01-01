@@ -9,7 +9,7 @@ import { createFakeBluetooth } from "./fakeBluetooth.ts";
 import type { FailAt } from "./fakeBluetooth.ts";
 import { LEFT_STICK, report, stick } from "./switch2Report.ts";
 
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, up: false, down: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 const light = (mask: number) => [0x09, 0x91, 0x01, 0x07, 0, 0x08, 0, 0, mask, 0, 0, 0, 0, 0, 0, 0];
 const P1_LIGHT = light(0x01);
 const P2_LIGHT = light(0x03);

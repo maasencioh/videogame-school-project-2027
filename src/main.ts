@@ -1,10 +1,11 @@
 // Puts the pieces together for the browser.
 import { createCanvasRenderer } from "./adapters/browser/canvasRenderer.ts";
 import { createKeyboard } from "./adapters/browser/keyboard.ts";
+import { createScreenLock } from "./adapters/browser/screenLock.ts";
 import { ControllerError, createSwitch2 } from "./adapters/browser/switch2.ts";
 import { TEXTS, type Language, type Texts } from "./adapters/browser/texts.ts";
 import { parseLevel } from "./core/level.ts";
-import type { InputSource, PlayerCount } from "./core/ports.ts";
+import { NO_INPUT, pollAll, type InputSource, type PlayerCount, type PlayerInput } from "./core/ports.ts";
 import { createSession, type Session } from "./core/session.ts";
 import { level1 } from "./levels/level1.ts";
 import { level2 } from "./levels/level2.ts";
@@ -35,11 +36,15 @@ let controllersMessage: (texts: Texts) => string = () => "";
 
 const levels = [level1, level2].map(parseLevel);
 const renderer = createCanvasRenderer(canvas, texts);
+const keepScreenAwake = createScreenLock();
 let session: Session | undefined;
 
 // The browser has no Web Bluetooth when it is not Chrome or Edge, or when the page is not on localhost or https.
 const switch2 = navigator.bluetooth && createSwitch2(navigator.bluetooth, onDisconnect, texts);
-const inputs: InputSource[] = [createKeyboard(window), ...(switch2 ? [switch2] : [])];
+const controllers: InputSource[] = switch2 ? [switch2] : [];
+const inputs: InputSource[] = [createKeyboard(window), ...controllers];
+/** What the controllers pressed in the last frame of the start screen, so holding a button counts as one press. */
+let heldOnStartScreen: PlayerInput[] = [NO_INPUT, NO_INPUT];
 
 function savedLanguage(): Language {
   try {
@@ -86,11 +91,37 @@ function firstLevel(): number {
 }
 
 function start(playerCount: PlayerCount): void {
-  for (const source of inputs) source.poll(playerCount); // forget keys pressed on the start screen
-  session = createSession({ levels, startLevel: firstLevel(), playerCount, inputs, renderer });
+  session = createSession({
+    levels,
+    startLevel: firstLevel(),
+    playerCount,
+    inputs,
+    renderer,
+    held: pollAll(inputs, playerCount), // also forgets keys tapped on the start screen
+    onStartScreen: showStartScreen,
+  });
   if (import.meta.env.DEV) window.__game = session;
   menu.hidden = true;
   canvas.focus();
+}
+
+function showStartScreen(): void {
+  session = undefined;
+  if (import.meta.env.DEV) window.__game = undefined;
+  heldOnStartScreen = pollAll(controllers, 2); // the button that brought us here must not start a game
+  menu.hidden = false;
+  soloButton.focus();
+}
+
+/** Left and right choose between the two start buttons. The keyboard is not here: the browser already handles it. */
+function useStartScreen(): void {
+  const players = pollAll(controllers, 2);
+  const isPressed = (button: keyof PlayerInput) => players.some((input, i) => input[button] && !heldOnStartScreen[i][button]);
+  const pressed = { left: isPressed("left"), right: isPressed("right"), ok: isPressed("gather") || isPressed("start") };
+  heldOnStartScreen = players;
+  if (pressed.ok) (document.activeElement === coopButton ? coopButton : soloButton).click();
+  else if (pressed.left) soloButton.focus();
+  else if (pressed.right) coopButton.focus();
 }
 
 async function connect(): Promise<void> {
@@ -99,7 +130,7 @@ async function connect(): Promise<void> {
     tellAboutControllers((texts) => texts.noBluetooth);
     return;
   }
-  session?.pause(); // the picker takes the keyboard, so nobody could play; the pause screen says how to go on
+  session?.pause(); // the picker takes the keyboard, so nobody could play; the pause menu says how to go on
   tellAboutControllers((texts) => texts.connecting);
   try {
     const connected = await switch2.connect();
@@ -126,7 +157,10 @@ function playerOf(slot: 0 | 1): number {
 // Enter on a button clicks it. Keep that Enter away from the game, or it would also pause.
 for (const button of [soloButton, coopButton, connectButton, ...languageButtons]) {
   button.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") event.stopPropagation();
+    if (event.key !== "Enter") return;
+    event.stopPropagation();
+    // Holding Enter clicks again and again. The Enter that chose "back to the start screen" must not start a game.
+    if (event.repeat) event.preventDefault();
   });
 }
 soloButton.addEventListener("click", () => start(1));
@@ -137,7 +171,9 @@ showTexts();
 
 let lastFrame = 0;
 function frame(now: number): void {
-  session?.advance(now - lastFrame);
+  if (session) session.advance(now - lastFrame);
+  else useStartScreen();
+  keepScreenAwake(session !== undefined && !session.paused);
   lastFrame = now;
   requestAnimationFrame(frame);
 }

@@ -7,7 +7,7 @@ import type { PlayerInput } from "../src/core/ports.ts";
 import { LEFT_STICK, RIGHT_STICK, realReport, report, stick } from "./switch2Report.ts";
 
 const { decodeReport, playerLightCommand } = protocol;
-const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
+const input = (held: Partial<PlayerInput> = {}): PlayerInput => ({ left: false, right: false, up: false, down: false, jump: false, gather: false, punch: false, superPower: false, start: false, ...held });
 const decode = (model: ControllerModel, bytes: Uint8Array) => decodeReport(model, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 
 // byte 4: Y01 X02 B04 A08 R40 ZR80   byte 5: MINUS01 PLUS02 HOME10 CAPTURE20   byte 6: DOWN01 UP02 RIGHT04 LEFT08 L40 ZL80
@@ -17,7 +17,7 @@ const DOWN = [0, 0, 0x01], UP = [0, 0, 0x02], RIGHT = [0, 0, 0x04], LEFT = [0, 0
 const ALL = { Y, X, B, A, R, ZR, MINUS, PLUS, HOME, CAPTURE, DOWN, UP, RIGHT, LEFT, L, ZL };
 
 const MAPPING: Record<ControllerModel, Partial<Record<keyof typeof ALL, keyof PlayerInput>>> = {
-  pro: { Y: "jump", A: "gather", B: "punch", X: "superPower", PLUS: "start", MINUS: "start", LEFT: "left", RIGHT: "right" },
+  pro: { Y: "jump", A: "gather", B: "punch", X: "superPower", PLUS: "start", MINUS: "start", LEFT: "left", RIGHT: "right", UP: "up", DOWN: "down" },
   "joycon-left": { RIGHT: "jump", LEFT: "gather", UP: "punch", DOWN: "superPower", MINUS: "start" },
   "joycon-right": { Y: "jump", A: "gather", B: "punch", X: "superPower", PLUS: "start" },
 };
@@ -58,8 +58,13 @@ describe("R1 controller reports", () => {
     ["pro", LEFT_STICK, centre - 450, centre, { left: true }],
     ["pro", LEFT_STICK, centre + 350, centre, {}],
     ["pro", LEFT_STICK, centre - 350, centre, {}],
-    ["pro", LEFT_STICK, centre, 4095, {}],
-    ["pro", LEFT_STICK, centre, 0, {}],
+    ["pro", LEFT_STICK, centre, 4095, { up: true }],
+    ["pro", LEFT_STICK, centre, 0, { down: true }],
+    ["pro", LEFT_STICK, centre, centre + 450, { up: true }],
+    ["pro", LEFT_STICK, centre, centre - 450, { down: true }],
+    ["pro", LEFT_STICK, centre, centre + 350, {}],
+    ["pro", LEFT_STICK, centre, centre - 350, {}],
+    ["pro", RIGHT_STICK, centre, 4095, {}],
     ["pro", RIGHT_STICK, 4095, centre, {}],
     ["joycon-left", LEFT_STICK, centre, 0, { right: true }],
     ["joycon-left", LEFT_STICK, centre, 4095, { left: true }],
@@ -67,8 +72,14 @@ describe("R1 controller reports", () => {
     ["joycon-left", LEFT_STICK, centre, centre + 450, { left: true }],
     ["joycon-left", LEFT_STICK, centre, centre - 350, {}],
     ["joycon-left", LEFT_STICK, centre, centre + 350, {}],
-    ["joycon-left", LEFT_STICK, 4095, centre, {}],
-    ["joycon-left", LEFT_STICK, 0, centre, {}],
+    // P4: with the rail up, the side of ▶ is up on the left one, and the side of Y on the right one.
+    ["joycon-left", LEFT_STICK, 4095, centre, { up: true }],
+    ["joycon-left", LEFT_STICK, 0, centre, { down: true }],
+    ["joycon-left", LEFT_STICK, centre + 450, centre, { up: true }],
+    ["joycon-left", LEFT_STICK, centre - 450, centre, { down: true }],
+    ["joycon-left", LEFT_STICK, centre + 350, centre, {}],
+    ["joycon-left", LEFT_STICK, centre - 350, centre, {}],
+    ["joycon-left", RIGHT_STICK, 4095, centre, {}],
     ["joycon-left", RIGHT_STICK, centre, 0, {}],
     ["joycon-right", RIGHT_STICK, centre, 4095, { right: true }],
     ["joycon-right", RIGHT_STICK, centre, 0, { left: true }],
@@ -76,8 +87,13 @@ describe("R1 controller reports", () => {
     ["joycon-right", RIGHT_STICK, centre, centre - 450, { left: true }],
     ["joycon-right", RIGHT_STICK, centre, centre + 350, {}],
     ["joycon-right", RIGHT_STICK, centre, centre - 350, {}],
-    ["joycon-right", RIGHT_STICK, 4095, centre, {}],
-    ["joycon-right", RIGHT_STICK, 0, centre, {}],
+    ["joycon-right", RIGHT_STICK, 4095, centre, { down: true }],
+    ["joycon-right", RIGHT_STICK, 0, centre, { up: true }],
+    ["joycon-right", RIGHT_STICK, centre + 450, centre, { down: true }],
+    ["joycon-right", RIGHT_STICK, centre - 450, centre, { up: true }],
+    ["joycon-right", RIGHT_STICK, centre + 350, centre, {}],
+    ["joycon-right", RIGHT_STICK, centre - 350, centre, {}],
+    ["joycon-right", LEFT_STICK, 4095, centre, {}],
     ["joycon-right", LEFT_STICK, centre, 4095, {}],
   ];
   for (const [model, where, x, y, expected] of sticks) {
@@ -89,6 +105,12 @@ describe("R1 controller reports", () => {
   it("GIVEN a unused stick field of zeros WHEN a single Joy-Con reports THEN the player does not drift", () => {
     assert.deepEqual(decode("joycon-left", report({ [RIGHT_STICK]: [0, 0, 0] })), input());
     assert.deepEqual(decode("joycon-right", report({ [LEFT_STICK]: [0, 0, 0] })), input());
+  });
+
+  it("P4 GIVEN a stick pushed to a corner WHEN decoded THEN both directions count", () => {
+    assert.deepEqual(decode("pro", report({ [LEFT_STICK]: stick(3200, 900) })), input({ right: true, down: true }));
+    assert.deepEqual(decode("joycon-left", report({ [LEFT_STICK]: stick(3200, 900) })), input({ right: true, up: true }));
+    assert.deepEqual(decode("joycon-right", report({ [RIGHT_STICK]: stick(3200, 900) })), input({ left: true, down: true }));
   });
 
   it("GIVEN stick and buttons together WHEN decoded THEN all of them count", () => {
@@ -118,7 +140,7 @@ describe("R1 controller reports", () => {
     ["joycon-right", "the stick is pushed down", { stick: [2088, 1012] }, { left: true }],
     ["joycon-right", "the stick is pushed down", { stick: [2085, 1181] }, { left: true }],
     ["joycon-right", "the stick is pushed down", { stick: [2110, 1238] }, { left: true }],
-    ["joycon-right", "the stick is pushed sideways", { stick: [1200, 1886] }, {}],
+    ["joycon-right", "the stick is pushed to the side of Y", { stick: [1200, 1886] }, { up: true }],
     ["joycon-left", "nothing is touched", {}, {}],
     ["joycon-left", "LEFT is held", { buttons: [0x00, 0x00, 0x08, 0xe0] }, { gather: true }],
     ["joycon-left", "DOWN is held", { buttons: [0x00, 0x00, 0x01, 0xe0] }, { superPower: true }],

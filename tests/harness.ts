@@ -12,7 +12,7 @@ import type { Level, Point } from "../src/core/level.ts";
 import { NO_INPUT } from "../src/core/ports.ts";
 import type { InputSource, PlayerCount, PlayerInput, Renderer } from "../src/core/ports.ts";
 import { STEP_MS, createSession } from "../src/core/session.ts";
-import type { Session } from "../src/core/session.ts";
+import type { MenuOption, PauseMenu, Session } from "../src/core/session.ts";
 
 export type Button = keyof PlayerInput;
 type Buttons = Button | readonly Button[];
@@ -68,15 +68,17 @@ export function drawFrame(state: GameState, paused = false): string {
 export class TextRenderer implements Renderer {
   calls = 0;
   lastPaused = false;
+  lastMenu: PauseMenu | undefined;
   #lastState: GameState | undefined;
 
   get lastFrame(): string {
     return this.#lastState ? drawFrame(this.#lastState, this.lastPaused) : "(nothing drawn yet)";
   }
 
-  render(state: GameState, paused: boolean): void {
+  render(state: GameState, paused: boolean, menu?: PauseMenu): void {
     this.calls += 1;
     this.lastPaused = paused;
+    this.lastMenu = menu;
     this.#lastState = state;
   }
 }
@@ -102,9 +104,17 @@ export class Play {
   readonly input = new ScriptedInput();
   readonly renderer = new TextRenderer();
   readonly session: Session;
+  /** How many times the players went back to the start screen. */
+  startScreens = 0;
 
   constructor(levels: readonly Level[], playerCount: PlayerCount, startLevel = 1) {
-    this.session = createSession({ levels, startLevel, playerCount, inputs: [this.input], renderer: this.renderer });
+    this.session = createSession({ levels, startLevel, playerCount, inputs: [this.input], renderer: this.renderer, onStartScreen: () => (this.startScreens += 1) });
+  }
+
+  /** The selected row of the pause menu, or nothing when it is closed. */
+  get selected(): MenuOption | undefined {
+    const { menu } = this.session;
+    return menu?.options[menu.selected];
   }
 
   get state(): GameState {

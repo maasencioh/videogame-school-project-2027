@@ -147,8 +147,16 @@ Pausing the game shows a menu. It works with the stick and buttons of a controll
 |---|---|
 | Continue | Goes on with the game |
 | Restart the level | Starts the current level again |
+| Level 1, Level 2 | Starts that level. Level 2 can be chosen from the beginning |
 | Back to the start screen | Lets the players change between 1 and 2 players |
-| Choose a level | Starts level 1 or level 2 |
+
+- Stick up or down chooses an option. A, + or − confirms it. On the keyboard: W and S, or the up and down arrows, and Enter, F or `,`.
+- Continue is chosen first, so pressing + or − twice pauses and goes on, as before.
+- The start screen also works with a controller: the stick chooses 1 or 2 players, and A, + or − starts.
+
+## Screen stays awake
+
+The screen of the computer does not go to sleep while somebody is playing, also when they only use controllers. When the game is paused or on the start screen, it can sleep as usual.
 
 ## Delivery
 

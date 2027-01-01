@@ -23,7 +23,7 @@ const LEFT_STICK_OFFSET = 10;
 const RIGHT_STICK_OFFSET = 13;
 
 // ponytail: fixed centre and a wide dead zone, no per-controller calibration. Enough for
-// left/right; read the factory calibration if the game ever needs fine stick control.
+// four directions; read the factory calibration if the game ever needs fine stick control.
 const STICK_CENTRE = 2048;
 // Measured on a real right Joy-Con 2: rests 131 from the centre, and a normal push to the weaker side goes 779 or more.
 // 400 is far from both.
@@ -59,10 +59,12 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
 
   switch (model) {
     case "pro": {
-      const { x } = stick(report, LEFT_STICK_OFFSET);
+      const { x, y } = stick(report, LEFT_STICK_OFFSET);
       return {
         left: x < -STICK_THRESHOLD || down(LEFT),
         right: x > STICK_THRESHOLD || down(RIGHT),
+        up: y > STICK_THRESHOLD || down(UP),
+        down: y < -STICK_THRESHOLD || down(DOWN),
         jump: down(Y),
         gather: down(A),
         punch: down(B),
@@ -70,12 +72,14 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
         start: down(PLUS | MINUS),
       };
     }
-    // Joy-Cons are held sideways with the rail up, so the stick's up/down becomes left/right.
+    // Joy-Cons are held sideways with the rail up, so the stick's up/down becomes left/right, and its left/right up/down.
     case "joycon-left": {
-      const { y } = stick(report, LEFT_STICK_OFFSET);
+      const { x, y } = stick(report, LEFT_STICK_OFFSET);
       return {
         left: y > STICK_THRESHOLD,
         right: y < -STICK_THRESHOLD,
+        up: x > STICK_THRESHOLD,
+        down: x < -STICK_THRESHOLD,
         // No Y, A, B, X here: the buttons in the same places do the same jobs.
         jump: down(RIGHT),
         gather: down(LEFT),
@@ -85,10 +89,12 @@ export function decodeReport(model: ControllerModel, report: DataView): PlayerIn
       };
     }
     case "joycon-right": {
-      const { y } = stick(report, RIGHT_STICK_OFFSET);
+      const { x, y } = stick(report, RIGHT_STICK_OFFSET);
       return {
         left: y < -STICK_THRESHOLD,
         right: y > STICK_THRESHOLD,
+        up: x < -STICK_THRESHOLD,
+        down: x > STICK_THRESHOLD,
         jump: down(Y),
         gather: down(A),
         punch: down(B),

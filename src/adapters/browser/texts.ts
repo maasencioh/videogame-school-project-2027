@@ -48,7 +48,11 @@ export interface Texts {
   gameOver: string;
   tryAgain: string;
   paused: string;
-  goOn: string;
+  continueGame: string;
+  restartLevel: string;
+  toStartScreen: string;
+  menuController: string;
+  menuKeyboard: string;
 
   // Controllers
   models: Record<ControllerModel, string>;
@@ -94,7 +98,7 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3e touche après M",
     fruitHint: "Ramasse des fruits pour regagner des vies. Si tu as tes 5 vies, 5 fruits chargent ton super pouvoir.",
     friendHint: "Ton ami est K.O.\u202f? Ramasse un fruit et il revient\u202f!",
-    lastHint: "Tiens le Joy-Con à l’horizontale. Pour faire une pause\u202f: Entrée, + ou −. Bats le chasseur, puis le chef des tortues\u202f!",
+    lastHint: "Tiens le Joy-Con à l’horizontale. Joystick pour choisir, A, + ou − pour commencer. Menu de pause\u202f: Entrée, + ou −. Bats le chasseur, puis le chef des tortues\u202f!",
 
     level: (levelNumber) => `Niveau ${levelNumber}`,
     superReady: "SUPER\u202f!",
@@ -110,7 +114,11 @@ export const TEXTS: Record<Language, Texts> = {
     gameOver: "Fin de la partie",
     tryAgain: "Appuie sur Entrée, + ou − pour réessayer",
     paused: "Pause",
-    goOn: "Appuie sur Entrée, + ou − pour continuer",
+    continueGame: "Continuer",
+    restartLevel: "Recommencer le niveau",
+    toStartScreen: "Retour à l’écran de départ",
+    menuController: "Manette\u202f: joystick ↑ ↓ pour choisir, A, + ou − pour valider",
+    menuKeyboard: "Clavier\u202f: ↑ ↓ ou W S pour choisir, Entrée pour valider",
 
     models: { "joycon-left": "Joy-Con 2 gauche", "joycon-right": "Joy-Con 2 droit", pro: "Pro Controller 2" },
     connecting:
@@ -159,7 +167,7 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3rd key right of M",
     fruitHint: "Gather fruit to get lives back. With all 5 lives, 5 fruits charge your super power.",
     friendHint: "Is your friend out? One fruit brings them back!",
-    lastHint: "Hold a Joy-Con sideways. To pause, press Enter, + or −. Beat the hunter, and then the turtle boss!",
+    lastHint: "Hold a Joy-Con sideways. Stick to choose, A, + or − to start. Pause menu: Enter, + or −. Beat the hunter, and then the turtle boss!",
 
     level: (levelNumber) => `Level ${levelNumber}`,
     superReady: "SUPER!",
@@ -175,7 +183,11 @@ export const TEXTS: Record<Language, Texts> = {
     gameOver: "Game over",
     tryAgain: "Press Enter, + or − to try again",
     paused: "Paused",
-    goOn: "Press Enter, + or − to go on",
+    continueGame: "Continue",
+    restartLevel: "Restart the level",
+    toStartScreen: "Back to the start screen",
+    menuController: "Controller: stick ↑ ↓ to choose, A, + or − to confirm",
+    menuKeyboard: "Keyboard: ↑ ↓ or W S to choose, Enter to confirm",
 
     models: { "joycon-left": "left Joy-Con 2", "joycon-right": "right Joy-Con 2", pro: "Pro Controller 2" },
     connecting:
@@ -222,7 +234,7 @@ export const TEXTS: Record<Language, Texts> = {
     thirdKey: "3.ª tecla tras la M",
     fruitHint: "Recoge fruta para recuperar vidas. Si tienes tus 5 vidas, 5 frutas cargan tu superpoder.",
     friendHint: "¿Tu amigo está fuera? ¡Recoge una fruta y volverá!",
-    lastHint: "Sujeta el Joy-Con en horizontal. Para hacer una pausa, pulsa Intro, + o −. ¡Vence al cazador y después al jefe tortuga!",
+    lastHint: "Sujeta el Joy-Con en horizontal. Palanca para elegir, A, + o − para empezar. Menú de pausa: Intro, + o −. ¡Vence al cazador y después al jefe tortuga!",
 
     level: (levelNumber) => `Nivel ${levelNumber}`,
     superReady: "¡SÚPER!",
@@ -238,7 +250,11 @@ export const TEXTS: Record<Language, Texts> = {
     gameOver: "Fin de la partida",
     tryAgain: "Pulsa Intro, + o − para volver a intentarlo",
     paused: "Pausa",
-    goOn: "Pulsa Intro, + o − para seguir",
+    continueGame: "Continuar",
+    restartLevel: "Empezar el nivel otra vez",
+    toStartScreen: "Volver a la pantalla de inicio",
+    menuController: "Mando: palanca ↑ ↓ para elegir, A, + o − para confirmar",
+    menuKeyboard: "Teclado: ↑ ↓ o W S para elegir, Intro para confirmar",
 
     models: { "joycon-left": "Joy-Con 2 izquierdo", "joycon-right": "Joy-Con 2 derecho", pro: "Pro Controller 2" },
     connecting:

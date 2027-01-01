@@ -7,6 +7,8 @@ const PLAYER_KEYS: readonly Keys[] = [
   {
     left: "KeyA",
     right: "KeyD",
+    up: "KeyW",
+    down: "KeyS",
     jump: "KeyW",
     gather: "KeyF",
     punch: "KeyG",
@@ -16,6 +18,8 @@ const PLAYER_KEYS: readonly Keys[] = [
   {
     left: "ArrowLeft",
     right: "ArrowRight",
+    up: "ArrowUp",
+    down: "ArrowDown",
     jump: "ArrowUp",
     gather: "Comma",
     punch: "Period",
@@ -51,6 +55,8 @@ export function createKeyboard(target: EventTarget): InputSource {
   const read = (keys: Keys): PlayerInput => ({
     left: isDown(keys.left),
     right: isDown(keys.right),
+    up: isDown(keys.up),
+    down: isDown(keys.down),
     jump: isDown(keys.jump),
     gather: isDown(keys.gather),
     punch: isDown(keys.punch),

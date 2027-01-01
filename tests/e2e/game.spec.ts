@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Session } from "../../src/core/session.ts";
 import { createFakeBluetooth } from "../fakeBluetooth.ts";
 import type { FakeModel } from "../fakeBluetooth.ts";
-import { report } from "../switch2Report.ts";
+import { RIGHT_STICK, report, stick } from "../switch2Report.ts";
 
 type Fake = ReturnType<typeof createFakeBluetooth>;
 type Controller = ReturnType<Fake["createDevice"]>;
@@ -16,7 +16,7 @@ const SCREENS = "test-results/screens";
 /** Only what the tests look at: the level itself has functions and cannot leave the page. */
 const look = (page: Page) =>
   page.evaluate(() => {
-    const { state, paused } = (window as unknown as TestWindow).__game;
+    const { state, paused, menu } = (window as unknown as TestWindow).__game;
     const { tick, status, cameraX, players, fruits, enemies, barrels, explosions, levelNumber, boss } = state;
     return {
       levelNumber,
@@ -25,6 +25,7 @@ const look = (page: Page) =>
       status,
       cameraX,
       paused,
+      selected: menu?.options[menu.selected],
       fruits: fruits.length,
       mushrooms: enemies.length,
       barrels: barrels.length,
@@ -80,7 +81,29 @@ async function start(page: Page, mode: "solo" | "coop") {
   await expect.poll(async () => (await look(page)).players.every((p) => p.onGround)).toBe(true);
 }
 
+/** The start screen is there and no game runs. */
+const expectStartScreen = async (page: Page) => {
+  await expect(page.locator("#menu")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as Partial<TestWindow>).__game === undefined), "no game").toBe(true);
+};
+/** Like a hand: down and up for a few steps each. Two faster presses in a row would look like one long press. */
+async function tapKey(page: Page, key: string): Promise<void> {
+  await page.keyboard.press(key, { delay: 40 });
+  await page.waitForTimeout(40);
+}
+const expectSelected = (page: Page, option: object) => expect.poll(async () => (await look(page)).selected, { intervals: [20] }).toEqual(option);
+
 const moved = (page: Page, player: number, from: number) => expect.poll(async () => Math.abs((await look(page)).players[player]!.x - from));
+
+/** Time stands still, but the picture is still drawn. Not with a pause, because its menu would cover the picture. */
+const freeze = (page: Page) =>
+  page.evaluate(() => {
+    const game = (window as unknown as TestWindow).__game;
+    const { advance } = game;
+    game.advance = () => advance(0);
+    Object.assign(window, { __unfreeze: () => void (game.advance = advance) });
+  });
+const unfreeze = (page: Page) => page.evaluate(() => (window as unknown as { __unfreeze: () => void }).__unfreeze());
 
 /** Put every player in the arena, with the camera, and wait until the fight starts. Nothing hurts them. Walking there is proved by tests/playthrough.test.ts. */
 async function goToTheBoss(page: Page): Promise<void> {
@@ -533,6 +556,9 @@ test.describe("R21 languages", () => {
       await page.keyboard.press("Enter");
       await expect.poll(async () => (await look(page)).paused).toBe(true);
       await change({}, "paused");
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await look(page)).paused).toBe(false);
+      await freeze(page);
       await change({ lives0: 0, lives1: 0, status: "lost" }, "game-over");
       const levelWon = said(await change({ status: "won" }, "level-won"));
       const gameWon = said(await change({ status: "won", isLastLevel: true }, "won"));
@@ -617,13 +643,13 @@ test.describe("R17 what the picture shows", () => {
     expect(wine.withoutGorilla.rest, "nothing else in the level has this colour").toBeLessThan(50);
   });
 
-  /** Runs inside the page in one go: the game is paused, so only what the test changes can change the picture. */
+  /** Runs inside the page in one go: time stands still, so only what the test changes can change the picture. */
   const pictures = async (page: Page, changes: string) => {
     await open(page);
     await start(page, "coop");
+    await freeze(page);
     return page.evaluate((code) => {
       const game = (window as unknown as TestWindow).__game;
-      game.pause();
       const draw = () => {
         game.advance(0);
         return document.querySelector<HTMLCanvasElement>("#game")!.toDataURL();
@@ -632,7 +658,7 @@ test.describe("R17 what the picture shows", () => {
     }, changes);
   };
 
-  test("GIVEN a paused game WHEN lives, charge, barrels or blasts change THEN the picture changes with each of them", async ({ page }) => {
+  test("GIVEN a game that stands still WHEN lives, charge, barrels or blasts change THEN the picture changes with each of them", async ({ page }) => {
     const shots = await pictures(page, `
       const [one, two] = state.players;
       const shots = { start: draw() };
@@ -670,8 +696,8 @@ test.describe("R17 what the picture shows", () => {
       for (const [i, p] of state.players.entries()) Object.assign(p, { x: x - 70 - i * 14, y: 130 });
       state.cameraX = x - 160;
     });
-    await page.keyboard.press("Enter"); // go on
-    await expect.poll(async () => (await look(page)).paused).toBe(false);
+    await unfreeze(page);
+    await page.waitForTimeout(100);
     await page.screenshot({ path: `${SCREENS}/20-special-fruit.png` });
   });
 
@@ -938,6 +964,214 @@ test("B7 GIVEN the hunter in level 1 WHEN he is beaten THEN there is a message, 
   expect(await look(page)).toMatchObject({ status: "playing", paused: false, players: [{ lives: 5, charge: 0 }] });
 });
 
+test.describe("pause menu", () => {
+  test("P1 P2 P3 P4 GIVEN the keyboard only WHEN each row is chosen THEN restart, a level and the start screen work, and the next game can have another number of players", async ({ page }) => {
+    await open(page, "es");
+    await start(page, "coop");
+    await page.keyboard.down("KeyD");
+    await expect.poll(async () => (await look(page)).players[0]!.x).toBeGreaterThan(80);
+    await page.keyboard.up("KeyD");
+    await set(page, 0, { lives: 2, charge: 3 });
+
+    await tapKey(page, "Enter");
+    await expectSelected(page, { action: "continue" });
+    await tapKey(page, "KeyS");
+    await expectSelected(page, { action: "restart" });
+    await tapKey(page, "KeyF");
+    await expect.poll(async () => (await look(page)).paused).toBe(false);
+    const fresh = await look(page);
+    expect(fresh.levelNumber).toBe(1);
+    expect(fresh.players.map((p) => [p.lives, p.charge])).toEqual([[5, 0], [5, 0]]);
+    expect(fresh.players[0]!.x).toBeLessThan(64);
+
+    await tapKey(page, "Enter");
+    await expectSelected(page, { action: "continue" });
+    for (const option of [{ action: "restart" }, { action: "level", level: 1 }, { action: "level", level: 2 }]) {
+      await tapKey(page, "ArrowDown");
+      await expectSelected(page, option);
+    }
+    await tapKey(page, "Comma");
+    await expect.poll(async () => (await look(page)).levelNumber).toBe(2);
+    expect((await look(page)).paused).toBe(false);
+
+    await tapKey(page, "Enter");
+    await expectSelected(page, { action: "continue" });
+    await tapKey(page, "KeyW");
+    await expectSelected(page, { action: "startScreen" });
+    // Enter is held so long that the keyboard repeats it. That must not press a button of the start screen.
+    await page.keyboard.down("Enter");
+    await expect(page.locator("#menu")).toBeVisible();
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(40);
+    }
+    await expectStartScreen(page);
+    await page.keyboard.up("Enter");
+    await page.waitForTimeout(100);
+    await expectStartScreen(page);
+    await expect(page.locator("html"), "the language stays").toHaveAttribute("lang", "es");
+    // The gather keys are for a controller's A. On the keyboard the start screen works as before.
+    for (const key of ["KeyF", "Comma"]) await tapKey(page, key);
+    await page.waitForTimeout(100);
+    await expectStartScreen(page);
+
+    await page.locator("#solo").focus();
+    await tapKey(page, "Enter");
+    await expect.poll(async () => (await look(page)).tick).toBeGreaterThan(10);
+    expect(await look(page)).toMatchObject({ levelNumber: 1, paused: false, players: [{ lives: 5, charge: 0 }] });
+    await expect(page.locator("#menu")).toBeHidden();
+  });
+
+  test("P7 GIVEN a window of 1280x720 WHEN paused in each language THEN all rows and a hint are on the screen in order, and the selected row can be seen", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await watchTexts(page);
+    const rows = {
+      fr: [/^continuer/i, /recommencer/i, /niveau 1/i, /niveau 2/i, /accueil|début|départ|menu/i],
+      en: [/^(continue|go on)/i, /restart|again/i, /level 1/i, /level 2/i, /start screen/i],
+      es: [/^(continuar|seguir)/i, /reiniciar|empezar|repetir/i, /nivel 1/i, /nivel 2/i, /inicio/i],
+    };
+    for (const language of LANGUAGES) {
+      await open(page, language);
+      await start(page, "coop");
+      await tapKey(page, "Enter");
+      await expectSelected(page, { action: "continue" });
+      await page.waitForTimeout(50);
+      await forgetTexts(page);
+      await page.waitForTimeout(80);
+      // Without the texts at the top: "Level 1" is there too.
+      const drawn = (await drawnTexts(page)).filter(({ y, words }) => y > 0.12 && words !== "×2").sort((a, b) => a.y - b.y);
+      const said = drawn.map(({ words }) => words).join(" | ");
+      const places = rows[language].map((row) => drawn.find(({ words }) => row.test(words))?.y);
+      expect(places, said).not.toContain(undefined);
+      expect(places, "from top to bottom").toEqual([...places].sort((a, b) => a! - b!));
+      expect(said, "the hint names the keys").toMatch(/[+−]/);
+      for (const { words, left, right, y, squeeze } of drawn) {
+        expect(Math.min(left, 1 - right, y, 1 - y), `"${words}" is on the screen`).toBeGreaterThan(0);
+        expect(squeeze, `"${words}" is squeezed`).toBeGreaterThan(0.85);
+      }
+      const pictures = [];
+      for (let i = 0; i < 5; i++) {
+        pictures.push(await page.locator("#game").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()));
+        if (i === 0 || i === 2) await page.screenshot({ path: `${SCREENS}/25-menu-${language}-${i}.png` });
+        const before = (await look(page)).selected;
+        await tapKey(page, "ArrowDown");
+        await expect.poll(async () => (await look(page)).selected).not.toEqual(before);
+        await page.waitForTimeout(40);
+      }
+      expect(new Set(pictures).size, "every selected row looks different").toBe(5);
+    }
+  });
+});
+
+test.describe("P6 the screen stays awake", () => {
+  type Wake = { requests: number; active: number; answer: "yes" | "no"; delay: number };
+  /** A fake navigator.wakeLock that counts. Like the real one, it lets go by itself when the page is hidden. */
+  const fakeWakeLock = (page: Page, answer: Wake["answer"] = "yes") =>
+    page.addInitScript((answer) => {
+      const wake: Wake = { requests: 0, active: 0, answer, delay: 0 };
+      const locks = new Set<{ release(): Promise<void> }>();
+      let hidden = false;
+      class Lock extends EventTarget {
+        type = "screen";
+        released = false;
+        async release() {
+          if (this.released) return;
+          this.released = true;
+          wake.active -= 1;
+          locks.delete(this);
+          this.dispatchEvent(new Event("release"));
+        }
+      }
+      const request = async (type = "screen") => {
+        wake.requests += 1;
+        if (type !== "screen") throw new TypeError(`unknown type ${type}`);
+        if (wake.delay) await new Promise((done) => setTimeout(done, wake.delay));
+        if (wake.answer === "no" || hidden) throw new DOMException("Not now.", "NotAllowedError");
+        const lock = new Lock();
+        wake.active += 1;
+        locks.add(lock);
+        return lock;
+      };
+      Object.defineProperty(navigator, "wakeLock", { value: { request }, configurable: true });
+      Object.defineProperty(document, "visibilityState", { get: () => (hidden ? "hidden" : "visible"), configurable: true });
+      Object.defineProperty(document, "hidden", { get: () => hidden, configurable: true });
+      const setHidden = (value: boolean) => {
+        hidden = value;
+        if (value) for (const lock of [...locks]) void lock.release();
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+      Object.assign(window, { __wake: wake, __setHidden: setHidden });
+    }, answer);
+  const wake = (page: Page) => page.evaluate(() => ({ ...(window as unknown as { __wake: Wake }).__wake }));
+  const setHidden = (page: Page, hidden: boolean) => page.evaluate((h) => (window as unknown as { __setHidden: (h: boolean) => void }).__setHidden(h), hidden);
+  const expectActive = (page: Page, active: number) => expect.poll(async () => (await wake(page)).active).toBe(active);
+
+  test("GIVEN a browser with a wake lock WHEN playing, pausing, hiding the page and going back THEN there is one lock while the game is played, and none otherwise", async ({ page }) => {
+    await fakeWakeLock(page);
+    await open(page);
+    expect((await wake(page)).requests, "nothing on the start screen").toBe(0);
+    await start(page, "solo");
+    await expectActive(page, 1);
+    await page.waitForTimeout(400);
+    expect((await wake(page)).requests, "not asked on every frame").toBe(1);
+
+    await tapKey(page, "Enter");
+    await expectActive(page, 0);
+    await setHidden(page, true);
+    await setHidden(page, false);
+    await page.waitForTimeout(150);
+    expect((await wake(page)).active, "not in the pause, also when the page comes back").toBe(0);
+    await tapKey(page, "Enter");
+    await expectActive(page, 1);
+
+    await setHidden(page, true);
+    await expectActive(page, 0);
+    const before = (await wake(page)).requests;
+    await page.waitForTimeout(150);
+    expect((await wake(page)).requests, "not asked while hidden").toBe(before);
+    await setHidden(page, false);
+    await expectActive(page, 1);
+
+    // The answer of the browser comes after the next pause.
+    await tapKey(page, "Enter");
+    await expectActive(page, 0);
+    await page.evaluate(() => void ((window as unknown as { __wake: Wake }).__wake.delay = 200));
+    await tapKey(page, "Enter");
+    await expect.poll(async () => (await look(page)).paused).toBe(false);
+    await tapKey(page, "Enter");
+    await expect.poll(async () => (await look(page)).paused).toBe(true);
+    await page.waitForTimeout(400);
+    expect((await wake(page)).active, "a late answer does not keep the screen awake in the pause").toBe(0);
+
+    await page.evaluate(() => void ((window as unknown as { __wake: Wake }).__wake.delay = 0));
+    await tapKey(page, "Enter");
+    await expectActive(page, 1);
+    await tapKey(page, "Enter");
+    await expectSelected(page, { action: "continue" });
+    await tapKey(page, "ArrowUp");
+    await expectSelected(page, { action: "startScreen" });
+    await tapKey(page, "Enter");
+    await expect(page.locator("#menu")).toBeVisible();
+    await expectActive(page, 0);
+  });
+
+  test("GIVEN a browser that refuses or has no wake lock WHEN playing THEN the game runs without an error, and it is not asked again on every frame", async ({ page }) => {
+    await fakeWakeLock(page, "no");
+    await open(page);
+    await start(page, "solo");
+    await page.waitForTimeout(400);
+    expect((await wake(page)).requests).toBe(1);
+    await tapKey(page, "Enter");
+    await expect.poll(async () => (await look(page)).paused).toBe(true);
+    await page.addInitScript(() => Object.defineProperty(navigator, "wakeLock", { value: undefined, configurable: true }));
+    await open(page);
+    await start(page, "solo");
+    await expect.poll(async () => (await look(page)).tick).toBeGreaterThan(20);
+    await tapKey(page, "Enter");
+    await expect.poll(async () => (await look(page)).paused).toBe(true);
+  });
+});
+
 test.describe("controllers", () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(`(() => {
@@ -961,6 +1195,11 @@ test.describe("controllers", () => {
   };
   const send = (page: Page, index: number, buttons: number[]) =>
     page.evaluate(([i, bytes]) => (window as unknown as TestWindow).__controllers[i as number]!.send(bytes as number[]), [index, [...report({ buttons })]] as const);
+  /** The stick of a right Joy-Con that is held sideways, as the player sees it. */
+  const pushStick = (page: Page, index: number, way: "up" | "down" | "left" | "right" | "rest") => {
+    const [x, y] = { up: [1000, 2048], down: [3100, 2048], left: [2048, 1000], right: [2048, 3100], rest: [2048, 2048] }[way] as [number, number];
+    return page.evaluate(([i, bytes]) => (window as unknown as TestWindow).__controllers[i as number]!.send(bytes as number[]), [index, [...report({ [RIGHT_STICK]: stick(x, y) })]] as const);
+  };
   const drop = (page: Page, index: number) => page.evaluate((i) => (window as unknown as TestWindow).__controllers[i]!.drop(), index);
   const lightOf = (page: Page, index: number) => page.evaluate((i) => (window as unknown as TestWindow).__controllers[i]!.log.writes[0]?.[8], index);
 
@@ -1042,6 +1281,59 @@ test.describe("controllers", () => {
     const { x } = (await look(page)).players[0]!;
     await send(page, 1, RIGHT);
     await moved(page, 0, x).toBeGreaterThan(5);
+  });
+
+  test("P5 P3 GIVEN a Joy-Con only WHEN it chooses on the start screen and in the menu THEN it starts a game for 2, comes back without starting one by itself, and starts a game for 1", async ({ page }) => {
+    const A = [0x08, 0, 0];
+    await connect(page, "joycon-right");
+    await expect(page.locator("#controllers")).toContainText(/connected/);
+    const push = async (way: "up" | "down" | "left" | "right") => {
+      await pushStick(page, 0, way);
+      await page.waitForTimeout(60);
+      await pushStick(page, 0, "rest");
+      await page.waitForTimeout(60);
+    };
+    await push("right");
+    await expect(page.locator("#coop")).toBeFocused();
+    await push("left");
+    await expect(page.locator("#solo")).toBeFocused();
+    await push("right");
+    await send(page, 0, A);
+    await expect.poll(() => page.evaluate(() => !!(window as unknown as Partial<TestWindow>).__game)).toBe(true);
+    await send(page, 0, NOTHING);
+    await expect.poll(async () => (await look(page)).tick).toBeGreaterThan(20);
+    expect(await look(page)).toMatchObject({ paused: false, players: [{ lives: 5 }, { lives: 5 }] });
+
+    await send(page, 0, PLUS);
+    await expectSelected(page, { action: "continue" });
+    await send(page, 0, NOTHING);
+    await page.waitForTimeout(60);
+    await push("up");
+    await expectSelected(page, { action: "startScreen" });
+    await send(page, 0, A);
+    await expect(page.locator("#menu")).toBeVisible();
+    await page.waitForTimeout(300);
+    await expectStartScreen(page); // A is still held
+    await send(page, 0, NOTHING);
+    await page.waitForTimeout(100);
+    await expectStartScreen(page);
+
+    await push("right");
+    await push("left");
+    await expect(page.locator("#solo")).toBeFocused();
+    await send(page, 0, PLUS);
+    await expect.poll(() => page.evaluate(() => !!(window as unknown as Partial<TestWindow>).__game)).toBe(true);
+    await page.waitForTimeout(200);
+    expect(await look(page), "+ is still held, and does not pause").toMatchObject({ paused: false, players: [{ lives: 5 }] });
+    expect((await look(page)).players).toHaveLength(1);
+  });
+
+  test("P5 GIVEN a controller and neither choice has the focus WHEN A is pressed THEN a game for 1 player starts", async ({ page }) => {
+    await connect(page, "pro"); // the click on the button took the focus
+    await expect(page.locator("#controllers")).toContainText(/connected/);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await send(page, 0, [0x08, 0, 0]);
+    await expect.poll(() => page.evaluate(() => (window as unknown as Partial<TestWindow>).__game?.state.players.length)).toBe(1);
   });
 
   for (const [end, choose, message] of [
