@@ -20,7 +20,7 @@ import { TILE } from "../src/core/level.ts";
 import { ARENA, BOSS_PUNCH_FROM_MIDDLE, besideBoss, bossLevel, bossOf, centre, dropOn, fight, fighting, flat, insideSolid, near, play, punchBoss, putMushroom, putPlayer, sizeOf } from "./harness.ts";
 import type { Button, Play, PlayerIndex } from "./harness.ts";
 
-const KINDS = ["hunter", "turtleBoss"] as const;
+const KINDS = ["hunter", "turtleBoss", "oldDragon"] as const;
 const WARNING = 40;
 const copy = (boss: Boss) => JSON.stringify(boss);
 /** Nothing hurts this player for the next step. */
@@ -84,8 +84,8 @@ describe("B1 the start of the fight", () => {
 });
 
 describe("L3 how big a boss is, and what that changes", () => {
-  it("GIVEN the sizes of the bosses WHEN read THEN the hunter is as before, and the turtle boss fits his vessel", () => {
-    assert.deepEqual(BOSS_SIZE, { hunter: { width: 24, height: 28 }, turtleBoss: { width: 34, height: 44 } });
+  it("GIVEN the sizes of the bosses WHEN read THEN the hunter is as before, the turtle boss fits his vessel, and the old dragon is the biggest", () => {
+    assert.deepEqual(BOSS_SIZE, { hunter: { width: 24, height: 28 }, turtleBoss: { width: 34, height: 44 }, oldDragon: { width: 56, height: 44 } });
   });
 
   /** A fight against the turtle boss with a platform of 4 tiles in this row: 2 has 1 tile of air below it, 1 has 2 tiles. His box of 44 px is higher than both. */
@@ -154,6 +154,7 @@ describe("L3 how big a boss is, and what that changes", () => {
         }
         for (const [inside, hits] of [[4, 1], [-4, 0]] as const) {
           const g = fight(kind);
+          bossOf(g).x = ARENA.middle;
           const middle = bossCentre(g) + side * ((width + PLAYER_WIDTH) / 2 - inside);
           g.set(0, { x: middle - PLAYER_WIDTH / 2, y: ARENA.ground - height - PLAYER_HEIGHT - 2, vx: 0, vy: 3, onGround: false }).wait(3);
           assert.equal(BOSS_HITS[kind] - bossOf(g).hitsLeft, hits, `a landing ${inside}px inside on side ${side}`);
@@ -164,8 +165,9 @@ describe("L3 how big a boss is, and what that changes", () => {
     it(`GIVEN a player on the ground beside the ${kind} WHEN they jump to him and hold the button THEN they land on him for 1 hit, unharmed`, () => {
       for (const side of [-1, 1] as const) {
         for (const gap of [10, 25, 40]) {
-          const g = besideBoss(fight(kind), 0, side, gap);
-          g.press(0, "jump").until("they land on him", () => bossOf(g).hitsLeft < BOSS_HITS[kind], 90, () => {
+          const g = fight(kind);
+          bossOf(g).x = ARENA.middle - width / 2; // room on both sides
+          besideBoss(g, 0, side, gap).press(0, "jump").until("they land on him", () => bossOf(g).hitsLeft < BOSS_HITS[kind], 90, () => {
             // Steer to his middle, as a player does.
             const way = bossCentre(g) - centre(g.player(0).x);
             g.release(0, ["left", "right"]);
@@ -177,7 +179,7 @@ describe("L3 how big a boss is, and what that changes", () => {
       }
     });
 
-    it(`GIVEN the warning of the ${kind} WHEN a player anywhere in reach walks away after half a second, or past him when the edge is behind them THEN his punch misses`, () => {
+    it(`GIVEN the warning of the ${kind} WHEN a player anywhere in reach walks away in time, or past him when the edge is behind them THEN his punch misses`, () => {
       for (const side of [-1, 1] as const) {
         for (const place of [0, 15, 30, "corner"] as const) {
           const g = fight(kind);
@@ -188,7 +190,8 @@ describe("L3 how big a boss is, and what that changes", () => {
           g.expect(bossOf(g).facing === side, "he looks at the player");
           if (place !== "corner") putPlayer(g, 0, bossCentre(g) + side * place - PLAYER_WIDTH / 2);
           const [away, past] = side === 1 ? (["right", "left"] as const) : (["left", "right"] as const);
-          g.wait(30).press(0, place === "corner" ? past : away).until("he rests", () => bossOf(g).state === "resting", 300);
+          // Half a second to react. The dragon's claw goes so far that players inside his box have less.
+          g.wait(kind === "oldDragon" ? 10 : 30).press(0, place === "corner" ? past : away).until("he rests", () => bossOf(g).state === "resting", 300);
           g.expect(g.player(0).lives === 5, `from ${place}, side ${side}`);
         }
       }
@@ -237,7 +240,7 @@ describe("B2 what a boss does", () => {
         g.until("he warns", () => bossOf(g).state === "punchWarning", 600, () => protect(g));
         return g.set(0, { safeSteps: 0 });
       };
-      const reach = BOSS_PUNCH_FROM_MIDDLE - BOSS_SIZE[kind].width / 2;
+      const reach = BOSS_PUNCH_FROM_MIDDLE[kind] - BOSS_SIZE[kind].width / 2;
       for (const [gap, lives] of [[1, 4], [reach - 2, 4], [reach + 2, 5]] as const) {
         const g = warning();
         g.until("he rests", () => bossOf(g).state === "resting", 300, () => besideBoss(g, 0, bossOf(g).facing, gap));
@@ -261,7 +264,8 @@ describe("B2 what a boss does", () => {
           // The axe hits when he lands, so he may be resting already in that step.
           g.expect(state === "punching" || (kind === "hunter" && state === "resting"), `hurt while he is ${state} for ${stepsLeft}`);
         }
-        delete g.state.ink; // it has its own rules
+        delete g.state.ink; // they have their own rules
+        delete g.state.flames;
         g.set(0, { x: bossOf(g).x + 4, vx: 0, lives: 5, safeSteps: 0 });
       });
       assert.ok(lost > 0);
@@ -289,7 +293,7 @@ describe("B2 what a boss does", () => {
 
   for (const kind of KINDS) {
     it(`GIVEN the ${kind} and players who press anything WHEN they fight for a minute THEN every attack has its warning, he stays in the arena, and the super attack comes every few seconds`, () => {
-      const attack = kind === "hunter" ? "jumping" : "throwing";
+      const attack = { hunter: "jumping", turtleBoss: "throwing", oldDragon: "burning" }[kind];
       const seen = new Set<string>();
       for (const seed of [1, 2, 3, 4]) {
         const parts = [{ state: "walking" as Boss["state"], steps: 0, start: 0 }];
@@ -420,7 +424,7 @@ describe("B3 the hunter's jump", () => {
 describe("B5 hitting a boss", () => {
   for (const kind of KINDS) {
     for (const [i, name] of [[0, "player 1"], [1, "player 2"]] as const) {
-      const total = { hunter: 10, turtleBoss: 15 }[kind];
+      const total = { hunter: 10, turtleBoss: 15, oldDragon: 20 }[kind];
       it(`GIVEN the ${kind} has taken ${total - 1} hits by both players WHEN ${name} punches THEN he is defeated and the level is won, and not one hit earlier`, () => {
         const g = fight(kind, 2);
         for (let hit = 1; hit < total; hit++) {

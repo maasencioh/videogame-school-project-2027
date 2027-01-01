@@ -75,7 +75,7 @@ describe("Level text", () => {
     });
   }
 
-  for (const [sign, kind] of [["H", "hunter"], ["T", "turtleBoss"]] as const) {
+  for (const [sign, kind] of [["H", "hunter"], ["T", "turtleBoss"], ["D", "oldDragon"]] as const) {
     it(`B1 GIVEN the sign ${sign} WHEN parsed THEN the level ends with that boss and has no flag`, () => {
       const level = parseLevel(`P..${sign}\n####`);
       assert.deepEqual(level.boss, { kind, ...at(3, 0) });
@@ -88,11 +88,11 @@ describe("Level text", () => {
     assert.equal(parseLevel("P.F\n###").boss, undefined);
   });
 
-  for (const ends of ["...", "F.H", "F.T", "H.T", "H.H", "T.T", "FHT"]) {
-    it(`B1 GIVEN a level that ends with "${ends}" WHEN parsed THEN the error names the three signs, of which it needs exactly one`, () => {
+  for (const ends of ["...", "F.H", "F.T", "H.T", "H.H", "T.T", "FHT", "F.D", "D.D"]) {
+    it(`B1 GIVEN a level that ends with "${ends}" WHEN parsed THEN the error names the four signs, of which it needs exactly one`, () => {
       assert.throws(
         () => parseLevel(`P.${ends}\n#####`),
-        (e: Error) => ["F", "H", "T"].every((sign) => new RegExp(`\\b${sign}\\b`).test(e.message)) && /\b(one|1)\b/i.test(e.message),
+        (e: Error) => ["F", "H", "T", "D"].every((sign) => new RegExp(`\\b${sign}\\b`).test(e.message)) && /\b(one|1)\b/i.test(e.message),
       );
     });
   }

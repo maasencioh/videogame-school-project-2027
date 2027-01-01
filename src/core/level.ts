@@ -11,7 +11,7 @@ export interface Fruit extends Point {
   special: boolean;
 }
 
-export type BossKind = "hunter" | "turtleBoss";
+export type BossKind = "hunter" | "turtleBoss" | "oldDragon";
 
 export interface Level {
   /** In tiles. */
@@ -34,7 +34,7 @@ const isBlank = (line: string) => line.trim() === "";
 
 /**
  * Reads a level drawn as text: # ground, o fruit, * special fruit, e mushroom, t flying turtle, P start, space or . empty.
- * It ends with F flag, H hunter or T turtle boss. A boss fights on the last screen of the level: keep that part flat.
+ * It ends with F flag, H hunter, T turtle boss or D old dragon. A boss fights on the last screen of the level: keep that part flat.
  */
 export function parseLevel(text: string): Level {
   const lines = text.split(/\r?\n/);
@@ -78,6 +78,9 @@ export function parseLevel(text: string): Level {
         case "T":
           ends.push({ boss: { ...point, kind: "turtleBoss" } });
           break;
+        case "D":
+          ends.push({ boss: { ...point, kind: "oldDragon" } });
+          break;
         default:
           throw new Error(`Unknown character "${char}" at line ${first + ty + 1}, column ${tx + 1}.`);
       }
@@ -93,7 +96,7 @@ export function parseLevel(text: string): Level {
     enemies,
     flyingTurtles,
     start: exactlyOne(starts, "P (start)"),
-    ...exactlyOne(ends, "F (flag), H (hunter) or T (turtle boss)"),
+    ...exactlyOne(ends, "F (flag), H (hunter), T (turtle boss) or D (old dragon)"),
   };
 }
 

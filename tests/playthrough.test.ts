@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { level1 } from "../src/levels/level1.ts";
 import { level2 } from "../src/levels/level2.ts";
+import { level3 } from "../src/levels/level3.ts";
 import { FLY_RANGE, FULL_CHARGE, PLAYER_HEIGHT, PLAYER_WIDTH, VIEW_WIDTH } from "../src/core/game.ts";
 import { TILE } from "../src/core/level.ts";
 import { LEVEL_WON_STEPS } from "../src/core/session.ts";
@@ -12,18 +13,19 @@ import type { Button, Play } from "./harness.ts";
 const LEVELS = [
   { name: "level 1", text: level1, boss: "hunter" },
   { name: "level 2", text: level2, boss: "turtleBoss" },
+  { name: "level 3", text: level3, boss: "oldDragon" },
 ] as const;
 
 describe("B8 the whole game can be won", () => {
   for (const [name, players] of [["R16 solo", 1], ["R6 co-op", 2]] as const) {
-    it(`${name}: GIVEN both levels WHEN bots walk, jump, gather and fight THEN they beat the hunter, level 2 starts, and they beat the turtle boss`, (t) => {
-      const g = play([level1, level2], players);
-      for (const { name, boss } of LEVELS) {
+    it(`${name}: GIVEN all levels WHEN bots walk, jump, gather and fight THEN they beat the hunter, the turtle boss and the old dragon, and each level starts after the one before`, (t) => {
+      const g = play([level1, level2, level3], players);
+      for (const [i, { name, boss }] of LEVELS.entries()) {
         assert.equal(g.state.boss?.kind, boss);
         botPlay(g);
         assert.deepEqual([g.state.status, g.state.boss.state, g.state.boss.hitsLeft], ["won", "defeated", 0]);
         t.diagnostic(`${name} won in ${(g.state.tick / 60).toFixed(1)} s with lives ${g.state.players.map((p) => p.lives)}`);
-        if (name === "level 1") g.wait(LEVEL_WON_STEPS + 1).expect(g.state.levelNumber === 2, "level 2 starts by itself");
+        if (i < LEVELS.length - 1) g.wait(LEVEL_WON_STEPS + 1).expect(g.state.levelNumber === i + 2, "the next level starts by itself");
       }
       assert.equal(g.state.isLastLevel, true);
     });
@@ -70,13 +72,16 @@ for (const { name, text, boss } of LEVELS) {
       for (const tx of columns) for (let ty = ground; ty < level.height; ty++) assert.ok(level.solid(tx, ty), `column ${tx} has ground`);
       assert.ok(columns.every((tx) => !level.solid(tx, ground - 1)), "nothing stands on the ground");
       const platforms: number[] = [];
+      const heights = new Set<number>();
       for (const tx of columns) {
         const height = Array.from({ length: ground }, (_, ty) => ty).find((ty) => level.solid(tx, ty));
         if (height === undefined) continue;
+        heights.add(ground - height);
         assert.ok(ground - height <= 3, "low: one jump gets a player on it");
         if (!level.solid(tx - 1, height) || tx === columns[0]) platforms.push(tx);
       }
       assert.ok(platforms.length <= 2, `platforms start at columns ${platforms}`);
+      if (boss === "oldDragon") assert.deepEqual([platforms.length, [...heights]], [2, [3]], "D2 two platforms, 3 tiles above the ground");
       for (const enemy of [...level.enemies, ...level.flyingTurtles]) assert.ok(enemy.x / TILE < columns[0]!, "no enemy lives there");
     });
   });
@@ -130,9 +135,9 @@ for (const { name, text, boss } of LEVELS) {
       return touched;
     };
 
-    it(`R18 R23 B8 GIVEN ${name} WHEN its fruit is counted THEN there are ${name === "level 1" ? "exactly" : "about"} 22, and 3 of them are special`, () => {
+    it(`R18 R23 B8 GIVEN ${name} WHEN its fruit is counted THEN there are ${name === "level 2" ? "about" : "exactly"} 22, and 3 of them are special`, () => {
       const { fruits } = play(text).state;
-      assert.ok(near(fruits.length, 22, name === "level 1" ? 0 : 2), `${fruits.length} fruits`);
+      assert.ok(near(fruits.length, 22, name === "level 2" ? 2 : 0), `${fruits.length} fruits`);
       assert.equal(fruits.filter((f) => f.special).length, 3);
     });
 

@@ -19,7 +19,7 @@ type Buttons = Button | readonly Button[];
 export type PlayerIndex = 0 | 1;
 
 /**
- * One character per tile: # ground, o fruit, * special fruit, e mushroom, t flying turtle, b barrel, x explosion, F flag, H hunter, T turtle boss,
+ * One character per tile: # ground, o fruit, * special fruit, e mushroom, t flying turtle, b barrel, x explosion, F flag, H hunter, T turtle boss, D old dragon, ^ flames,
  * i flying ink, ~ puddle of ink, M ink monster, 1 and 2 the players who are not out.
  * The top line marks the part of the level that is on screen.
  */
@@ -37,7 +37,8 @@ export function drawFrame(state: GameState, paused = false): string {
   const tile = { w: TILE, h: TILE };
   if (level.flag) put(level.flag.x, level.flag.y, tile, "F");
   const { boss, ink } = state;
-  if (boss) put(boss.x, boss.y, { w: BOSS_SIZE[boss.kind].width, h: BOSS_SIZE[boss.kind].height }, boss.kind === "hunter" ? "H" : "T");
+  if (boss) put(boss.x, boss.y, { w: BOSS_SIZE[boss.kind].width, h: BOSS_SIZE[boss.kind].height }, BOSS_SIGN[boss.kind]);
+  if (state.flames) for (let x = 0; x < state.flames.width; x += TILE) put(state.flames.x + x, state.flames.y, tile, "^");
   if (ink) put(ink.x, ink.y, { w: INK_SIZE, h: INK_SIZE }, { flying: "i", puddle: "~", monster: "M" }[ink.state]);
   for (const fruit of state.fruits) put(fruit.x, fruit.y, tile, fruit.special ? "*" : "o");
   for (const enemy of state.enemies) put(enemy.x, enemy.y, { w: ENEMY_SIZE, h: ENEMY_SIZE }, enemy.kind === "flyingTurtle" ? "t" : "e");
@@ -202,8 +203,9 @@ export function bossOf(g: Play): Boss {
 /** How big his hit area is. */
 export const sizeOf = (boss: Boss) => BOSS_SIZE[boss.kind];
 
-/** L3: how far the punch of every boss goes, from his middle. */
-export const BOSS_PUNCH_FROM_MIDDLE = 40;
+/** L3 D4: how far the punch of each boss goes, from his middle. */
+export const BOSS_PUNCH_FROM_MIDDLE: Record<Boss["kind"], number> = { hunter: 40, turtleBoss: 40, oldDragon: 66 };
+const BOSS_SIGN: Record<Boss["kind"], string> = { hunter: "H", turtleBoss: "T", oldDragon: "D" };
 
 export const fighting = (boss: Boss | undefined): boss is Boss => !!boss && boss.state !== "waiting" && boss.state !== "defeated";
 
@@ -266,7 +268,7 @@ export function trackSafeGround(g: Play, i: PlayerIndex): { x: number; y: number
 export const ARENA = { left: 20 * TILE, middle: 30 * TILE, right: 40 * TILE, ground: 4 * TILE } as const;
 
 /** A level with this boss at the end. The players are at the start, far from the arena. */
-export const bossLevel = (kind: Boss["kind"]) => flat(40, { 1: "P", 36: kind === "hunter" ? "H" : "T" });
+export const bossLevel = (kind: Boss["kind"]) => flat(40, { 1: "P", 36: BOSS_SIGN[kind] });
 
 /** Put a player at this place, at rest on the ground or `up` px above it. Call it on every step to keep them there. */
 export function putPlayer(g: Play, i: PlayerIndex, x: number, up = 0): Play {
@@ -316,12 +318,21 @@ function fightButtons(state: GameState, p: Player, boss: Boss): Button[] {
   const inkReach = INK_SIZE / 2 + PLAYER_WIDTH;
   if (ink && Math.abs(me - inkCentre) < inkReach) return awayFrom(inkCentre, inkReach);
   if (boss.state === "jumping" && boss.landingX !== undefined && Math.abs(me - boss.landingX) < AXE_REACH + width) return awayFrom(boss.landingX, AXE_REACH + width);
-  const danger = BOSS_PUNCH_FROM_MIDDLE + PLAYER_WIDTH;
+  const danger = BOSS_PUNCH_FROM_MIDDLE[boss.kind] + PLAYER_WIDTH;
   if ((boss.state === "punchWarning" || boss.state === "punching") && Math.abs(me - him) < danger) return awayFrom(him, danger);
+  const { flames } = state;
   const walkTo = (x: number): Button[] => {
+    if (flames) {
+      const [from, to] = [flames.x - PLAYER_WIDTH, flames.x + flames.width + PLAYER_WIDTH];
+      if (me > from && me < to) return [me - from < to - me ? "left" : "right", "gather"];
+      const edge = me <= from ? from : to;
+      if ((x - edge) * (me - edge) < 0) return ["gather"]; // the flames are in the way
+    }
     const inkInTheWay = ink && (inkCentre - me) * (x - me) > 0 && Math.abs(inkCentre - me) < inkReach + TILE / 2 && Math.abs(x - me) > Math.abs(inkCentre - me);
     return inkInTheWay ? ["gather"] : [x < me ? "left" : "right", "gather"];
   };
+  // The ground in front of the dragon is about to burn: behind his middle is safe, and he can be hit there.
+  if (boss.kind === "oldDragon" && (boss.state === "superWarning" || boss.state === "burning") && (me - him) * boss.facing > 0) return walkTo(him - boss.facing * PLAYER_WIDTH);
   const fruit = state.fruits.find((f) => f.x >= state.cameraX && f.y + TILE > p.y);
   if (fruit && (p.lives <= 3 || state.players.some((other) => other.lives === 0))) return walkTo(fruit.x + TILE / 2);
   const gap = Math.abs(me - him) - (width + PLAYER_WIDTH) / 2;

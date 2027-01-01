@@ -9,6 +9,7 @@ import { NO_INPUT, pollAll, type InputSource, type PlayerCount, type PlayerInput
 import { createSession, type Session } from "./core/session.ts";
 import { level1 } from "./levels/level1.ts";
 import { level2 } from "./levels/level2.ts";
+import { level3 } from "./levels/level3.ts";
 
 declare global {
   interface Window {
@@ -34,7 +35,7 @@ const texts = () => TEXTS[language];
 /** What the line for the controllers says, in any language, so it can change language too. */
 let controllersMessage: (texts: Texts) => string = () => "";
 
-const levels = [level1, level2].map(parseLevel);
+const levels = [level1, level2, level3].map(parseLevel);
 const renderer = createCanvasRenderer(canvas, texts);
 const keepScreenAwake = createScreenLock();
 let session: Session | undefined;

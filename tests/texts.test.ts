@@ -65,6 +65,17 @@ describe("R21 texts", () => {
     }
   });
 
+  it("D9 GIVEN the old dragon WHEN all texts are read THEN his name is there in each language, and the end of the game tells about all three villains", () => {
+    for (const [language, name, villains] of [
+      ["fr", "Le vieux dragon", /\b(trois|3)\b/i],
+      ["en", "The old dragon", /\b(three|3)\b/i],
+      ["es", "El viejo dragón", /\b(tres|3)\b/i],
+    ] as const) {
+      assert.ok([...all[language].values()].includes(name), name);
+      assert.match(TEXTS[language].gameWonStory, villains);
+    }
+  });
+
   it("GIVEN texts with a number or a name WHEN made THEN both are in the text", () => {
     for (const [language, word] of [["fr", /niveau/i], ["en", /level/i], ["es", /nivel/i]] as const) {
       const texts = TEXTS[language];

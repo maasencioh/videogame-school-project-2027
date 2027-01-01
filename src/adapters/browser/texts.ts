@@ -40,6 +40,7 @@ export interface Texts {
   needsFruit: string;
   hunter: string;
   turtleBoss: string;
+  oldDragon: string;
   won: string;
   nextLevel: (levelNumber: number) => string;
   gameWon: string;
@@ -106,10 +107,11 @@ export const TEXTS: Record<Language, Texts> = {
     needsFruit: "il faut un fruit",
     hunter: "Le chasseur",
     turtleBoss: "Le chef des tortues",
+    oldDragon: "Le vieux dragon",
     won: "Bravo\u202f!",
     nextLevel: (levelNumber) => `Prépare-toi\u202f: le niveau ${levelNumber} arrive\u202f!`,
     gameWon: "Victoire\u202f!",
-    gameWonStory: "Les deux méchants sont battus et la forêt retrouve ses fruits.",
+    gameWonStory: "Les trois méchants sont battus et la forêt retrouve ses fruits.",
     playAgain: "Appuie sur Entrée, + ou − pour rejouer",
     gameOver: "Fin de la partie",
     tryAgain: "Appuie sur Entrée, + ou − pour réessayer",
@@ -175,10 +177,11 @@ export const TEXTS: Record<Language, Texts> = {
     needsFruit: "needs a fruit",
     hunter: "The hunter",
     turtleBoss: "The turtle boss",
+    oldDragon: "The old dragon",
     won: "You did it!",
     nextLevel: (levelNumber) => `Get ready: level ${levelNumber} is coming!`,
     gameWon: "Victory!",
-    gameWonStory: "Both bosses are beaten and the forest has its fruit back.",
+    gameWonStory: "All three bosses are beaten and the forest has its fruit back.",
     playAgain: "Press Enter, + or − to play again",
     gameOver: "Game over",
     tryAgain: "Press Enter, + or − to try again",
@@ -242,10 +245,11 @@ export const TEXTS: Record<Language, Texts> = {
     needsFruit: "necesita fruta",
     hunter: "El cazador",
     turtleBoss: "El jefe tortuga",
+    oldDragon: "El viejo dragón",
     won: "¡Muy bien!",
     nextLevel: (levelNumber) => `¡Prepárate: llega el nivel ${levelNumber}!`,
     gameWon: "¡Victoria!",
-    gameWonStory: "Los dos jefes están vencidos y el bosque ha recuperado su fruta.",
+    gameWonStory: "Los tres jefes están vencidos y el bosque ha recuperado su fruta.",
     playAgain: "Pulsa Intro, + o − para jugar otra vez",
     gameOver: "Fin de la partida",
     tryAgain: "Pulsa Intro, + o − para volver a intentarlo",

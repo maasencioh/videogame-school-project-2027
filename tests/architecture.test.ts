@@ -68,7 +68,7 @@ describe("R11 portable core", () => {
     const adapters = join(root, "src", "adapters", "browser");
     for (const f of readdirSync(adapters)) {
       for (const name of imports(readFileSync(join(adapters, f), "utf8"))) {
-        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/(switch2Protocol|texts|figures)\.ts$)/, `${f} imports ${name}`);
+        assert.match(name, /^(\.\.\/\.\.\/core\/|\.\/(switch2Protocol|texts|figures|dragon)\.ts$)/, `${f} imports ${name}`);
       }
     }
   });

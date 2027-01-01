@@ -8,15 +8,16 @@ import type { MenuOption } from "../src/core/session.ts";
 import { ScriptedInput, TextRenderer, bossLevel, drawFrame, flat, play, putFruit } from "./harness.ts";
 import type { Button, Play, PlayerIndex } from "./harness.ts";
 
-const LEVELS = [flat(60, { 2: "P", 58: "F" }), bossLevel("turtleBoss")];
+const LEVELS = [flat(60, { 2: "P", 58: "F" }), bossLevel("turtleBoss"), bossLevel("oldDragon")];
 const ROWS: MenuOption[] = [
   { action: "continue" },
   { action: "restart" },
   { action: "level", level: 1 },
   { action: "level", level: 2 },
+  { action: "level", level: 3 },
   { action: "startScreen" },
 ];
-const [CONTINUE, RESTART, LEVEL_1, LEVEL_2, START_SCREEN] = ROWS as [MenuOption, MenuOption, MenuOption, MenuOption, MenuOption];
+const [CONTINUE, RESTART, LEVEL_1, LEVEL_2, LEVEL_3, START_SCREEN] = ROWS as [MenuOption, MenuOption, MenuOption, MenuOption, MenuOption, MenuOption];
 const CONFIRM = ["gather", "start"] as const;
 
 /** A game that has gone on for a while, with lives and charge to lose. */
@@ -37,7 +38,7 @@ const everything = (g: Play) => JSON.stringify({ ...g.state, level: null });
 const expectFresh = (g: Play, level: number, players = 1) => {
   assert.equal(g.session.paused, false);
   assert.equal(g.session.menu, undefined);
-  assert.deepEqual([g.state.levelNumber, g.state.status, g.state.isLastLevel], [level, "playing", level === 2]);
+  assert.deepEqual([g.state.levelNumber, g.state.status, g.state.isLastLevel], [level, "playing", level === LEVELS.length]);
   assert.deepEqual(g.state.players.map((p) => [p.lives, p.charge]), Array.from({ length: players }, () => [5, 0]));
   g.expect(g.state.tick <= 2 && g.player(0).x < 3 * 16, "at the start of the level");
 };
@@ -100,16 +101,16 @@ describe("P1 the menu", () => {
 describe("P2 choosing a row", () => {
   it("GIVEN the menu WHEN down or up is tapped THEN the selection moves one row, and goes round at both ends", () => {
     const g = paused();
-    for (const row of [1, 2, 3, 4, 0, 1]) assert.equal(g.tap(0, "down").session.menu?.selected, row);
-    for (const row of [0, 4, 3, 2, 1, 0]) assert.equal(g.tap(0, "up").session.menu?.selected, row);
+    for (const row of [1, 2, 3, 4, 5, 0, 1]) assert.equal(g.tap(0, "down").session.menu?.selected, row);
+    for (const row of [0, 5, 4, 3, 2, 1, 0]) assert.equal(g.tap(0, "up").session.menu?.selected, row);
   });
 
   it("GIVEN down stays held WHEN two seconds pass THEN it moves only one row", () => {
-    for (const [button, row] of [["down", 1], ["up", 4]] as const) {
+    for (const [button, row] of [["down", 1], ["up", 5]] as const) {
       const g = paused().press(0, button).wait(120);
       assert.equal(g.session.menu?.selected, row);
       g.release(0, button).wait(1).tap(0, button);
-      assert.equal(g.session.menu?.selected, button === "down" ? 2 : 3, "a new press moves again");
+      assert.equal(g.session.menu?.selected, button === "down" ? 2 : 4, "a new press moves again");
     }
   });
 
@@ -131,11 +132,11 @@ describe("P2 choosing a row", () => {
     for (const first of [0, 1] as const) {
       const second = (1 - first) as PlayerIndex;
       const g = paused(2).press(first, "up").wait(5);
-      assert.equal(g.session.menu?.selected, 4);
+      assert.equal(g.session.menu?.selected, 5);
       g.press(second, "down").wait(5);
-      assert.equal(g.session.menu?.selected, 4, "pressed");
+      assert.equal(g.session.menu?.selected, 5, "pressed");
       g.release(first, "up").wait(5).release(second, "down").wait(5);
-      assert.equal(g.session.menu?.selected, 4, "let go");
+      assert.equal(g.session.menu?.selected, 5, "let go");
       assert.equal(g.tap(second, "down").session.menu?.selected, 0, "a new press moves again");
     }
   });
@@ -186,7 +187,7 @@ describe("P2 choosing a row", () => {
         g.wait(30);
         assert.deepEqual([g.session.paused, g.session.menu?.selected], [true, 0], `opened by ${open}`);
         g.release(0, button).wait(1).tap(0, button);
-        const expected = { down: [true, 1], up: [true, 4], gather: [false, undefined], start: [false, undefined] }[button];
+        const expected = { down: [true, 1], up: [true, 5], gather: [false, undefined], start: [false, undefined] }[button];
         assert.deepEqual([g.session.paused, g.session.menu?.selected], expected, "a new press works");
       }
     });
@@ -235,10 +236,10 @@ describe("P3 what the rows do", () => {
 
     it(`GIVEN the menu WHEN a level is confirmed with ${button} THEN that level starts from its beginning, also the current one`, () => {
       for (const from of [1, 2]) {
-        for (const [option, level] of [[LEVEL_1, 1], [LEVEL_2, 2]] as const) {
+        for (const [option, level] of [[LEVEL_1, 1], [LEVEL_2, 2], [LEVEL_3, 3]] as const) {
           const g = select(paused(1, from), option).press(0, button).wait(1);
           expectFresh(g, level);
-          assert.equal(g.state.boss?.kind, level === 2 ? "turtleBoss" : undefined);
+          assert.equal(g.state.boss?.kind, [undefined, "turtleBoss", "oldDragon"][level - 1]);
           assert.equal(g.wait(60).session.paused, false);
         }
       }
